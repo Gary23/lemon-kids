@@ -9,10 +9,12 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
 import com.lemonkids.kidliteracy.ui.components.*
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.Role
@@ -213,7 +215,7 @@ private enum class Page { HOME, PROFILE, KNOWN, PENDING, LIBRARY, HELPED, PARENT
 /** ISO 216 A4 纸张的宽高比：1 : √2。 */
 private const val A4_PAPER_WIDTH_TO_HEIGHT = 0.70710677f
 
-private data class Lesson(
+internal data class Lesson(
     val title: String,
     val dateLabel: String?,
     val known: Boolean,
@@ -446,6 +448,8 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                     dailyTaskSnapshotStore.markCompleted(userId, character.id)
                     practiceProgressStore.clearCharacter(character.id)
                     practiceProgress = practiceProgressStore.snapshot()
+                    // 参数获取时机：待认识单字全部读对完成收录后刷新首页，
+                    // load 内会并发重新拉取当日生效字数再生成分组。
                     homeViewModel.load(userId)
                 }
                 .onFailure {
@@ -606,6 +610,8 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
         }
     }
 
+    // 参数获取时机：启动/登录完成进入首页或切换孩子（userId 变化）时加载，
+    // load 内并发拉取当日生效字数，先确定字数再生成分组。
     LaunchedEffect(userId) {
         homeViewModel.load(userId)
     }
@@ -678,6 +684,8 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                     groups = homeState.groups,
                     isLoading = homeState.isLoading,
                     practiceProgress = practiceProgress,
+                    // 参数获取时机：手动点击“刷新”按钮时重新并发拉取当日生效字数；
+                    // 配置读取失败兜底 6 后，也可借此随时恢复服务端真实值。
                     onRefresh = { homeViewModel.load(userId) },
                     onCharacter = { group, index ->
                         val characterId = if (group.isKnown) {
@@ -707,6 +715,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                         readingEvaluationViewModel.archiveRecognizedCharacter(character.id)
                     },
                     onArchived = { character ->
+                        // 参数获取时机：“已认识的字”存库成功后刷新首页分组。
                         homeViewModel.load(userId)
                         notice = "${character.character} 已存入字库"
                     },
@@ -718,6 +727,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                     userId = userId,
                     onBack = { page = Page.PROFILE },
                     onRecognized = { character ->
+                        // 参数获取时机：“帮助过的内容”收录为已认识字成功后刷新首页分组。
                         homeViewModel.load(userId)
                         notice = "$character 已加入已认识的字"
                     }
@@ -822,6 +832,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                 }
                 if (result.isSuccess) {
                     val generated = result.getOrThrow()
+                    // 参数获取时机：“智能添加识字”保存新任务成功后刷新首页分组。
                     homeViewModel.load(userId)
                     val created = generated.createdCharacters.joinToString("、")
                     val knownCharacters = generated.knownCharacters.joinToString("、")
@@ -891,7 +902,7 @@ private fun LiteracyBottomNav(current: Page, onNavigate: (Page) -> Unit) {
 }
 
 @Composable
-private fun HomePageHeader(childName: String, isLoading: Boolean, onRefresh: () -> Unit) {
+internal fun HomePageHeader(childName: String, isLoading: Boolean, onRefresh: () -> Unit) {
     val scale = LocalGardenLayoutScale.current
     BoxWithConstraints(Modifier.fillMaxWidth().heightIn(min = 102.dp * scale)) {
         val compact = maxWidth < 690.dp || LocalDensity.current.fontScale > 1.3f
@@ -910,12 +921,26 @@ private fun HomePageHeader(childName: String, isLoading: Boolean, onRefresh: () 
             }
             Spacer(Modifier.width(12.dp))
             Surface(onClick = onRefresh, enabled = !isLoading,
-                modifier = Modifier.widthIn(min = 96.dp * scale).heightIn(min = 48.dp * scale),
+                modifier = Modifier.widthIn(min = 96.dp * scale).heightIn(min = 48.dp * scale).testTag("home-refresh-button"),
                 shape = CircleShape, color = Color(0xFFDDF3FF).copy(alpha = .84f),
                 border = androidx.compose.foundation.BorderStroke(2.dp, Color.White)) {
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, tint = Sky)
+                    // 加载中用同尺寸旋转动画替换静态图标，按钮宽高保持稳定不抖动；
+                    // ViewModel 的 try/finally 保证加载结束 isLoading 必复位。
+                    Box(Modifier.size(24.dp * scale), contentAlignment = Alignment.Center) {
+                        if (isLoading) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp * scale)
+                                    .testTag("home-refresh-loading")
+                                    .semantics { contentDescription = "正在刷新" },
+                                strokeWidth = 2.dp * scale,
+                                color = Sky
+                            )
+                        } else {
+                            Icon(Icons.Default.Refresh, contentDescription = null, tint = Sky)
+                        }
+                    }
                     Spacer(Modifier.width(4.dp))
                     Text("刷新", fontSize = 18.sp * scale, color = Sky)
                 }
@@ -1041,7 +1066,7 @@ private fun LiteracyCharacterGroup.toLesson(practiceProgress: Map<String, Int>) 
 )
 
 @Composable
-private fun LessonCard(
+internal fun LessonCard(
     lesson: Lesson,
     onCharacterClick: (Int) -> Unit,
     knownCornerIndex: Int,
@@ -1059,7 +1084,7 @@ private fun LessonCard(
     val cornerHeight = (if (!lesson.known) 50.dp else (51 + knownCornerIndex.coerceAtMost(2)).dp) * scale
     val cardShape = RoundedCornerShape(24.dp)
     val innerShape = RoundedCornerShape(20.dp)
-    Surface(modifier, shape = cardShape,
+    Surface(modifier.testTag("lesson-card"), shape = cardShape,
         color = frameColor,
         border = androidx.compose.foundation.BorderStroke(2.dp, Color.White), shadowElevation = 4.dp) {
         Box(Modifier.fillMaxWidth().padding(4.dp).clip(innerShape)
@@ -1101,7 +1126,8 @@ private fun LessonCard(
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp * scale)) {
                                 row.forEachIndexed { colIndex, char ->
                                     val index = rowIndex * layout.columns + colIndex
-                                    GardenCharacterTile(char, Modifier.width(layout.widthDp.dp).height(layout.heightDp.dp),
+                                    GardenCharacterTile(char, Modifier.width(layout.widthDp.dp).height(layout.heightDp.dp)
+                                        .testTag("lesson-character-$index"),
                                         completed = lesson.characterIds.getOrNull(index) in lesson.completedCharacterIds,
                                         onClick = { onCharacterClick(index) }, fontSize = layout.fontSp.sp,
                                         cornerRadius = 10.dp * scale, accent = accent)

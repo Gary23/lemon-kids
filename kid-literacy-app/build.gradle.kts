@@ -33,6 +33,10 @@ android {
     kotlinOptions { jvmTarget = "17" }
     buildFeatures { compose = true }
     testOptions { unitTests.isIncludeAndroidResources = true }
+    lint {
+        // Compose lint 检测器读取 Kotlin 2.1 元数据（coroutines-test 1.10.1）会崩溃，仅禁用该检测器。
+        disable += "StateFlowValueCalledInComposition"
+    }
 }
 
 dependencies {
@@ -65,6 +69,7 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation("org.robolectric:robolectric:4.14.1")
     testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.1")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
     debugImplementation(libs.androidx.compose.ui.tooling)
 }
