@@ -47,6 +47,7 @@ import com.lemonkids.parent.feature.profile.DeviceStatusLogScreen
 import com.lemonkids.parent.feature.profile.ReadingDiagnosticScreen
 import com.lemonkids.parent.feature.profile.ReadingDiagnosticGuideScreen
 import com.lemonkids.parent.feature.profile.FamilyManageScreen
+import com.lemonkids.parent.feature.profile.ParameterSettingsScreen
 import com.lemonkids.parent.feature.profile.RecycleBinScreen
 import com.lemonkids.parent.feature.profile.RewardManageScreen
 import com.lemonkids.parent.feature.profile.TaskTemplateManageScreen
@@ -193,6 +194,8 @@ private fun ParentMainScreen(onLocalServerSettingsClick: () -> Unit) {
                     navController.navigate("reward_manage")
                 }, onBadgeProgressClick = {
                     navController.navigate("badge_progress")
+                }, onParameterSettingsClick = {
+                    navController.navigate("parameter_settings")
                 }, onRecycleBinClick = {
                     navController.navigate("recycle_bin")
                 }, onDeviceStatusLogClick = {
@@ -215,6 +218,9 @@ private fun ParentMainScreen(onLocalServerSettingsClick: () -> Unit) {
             }
             composable("badge_progress") {
                 BadgeProgressScreen(onBack = { navController.popBackStack() })
+            }
+            composable("parameter_settings") {
+                ParameterSettingsScreen(onBack = { navController.popBackStack() })
             }
             composable("recycle_bin") {
                 RecycleBinScreen(onBack = { navController.popBackStack() })

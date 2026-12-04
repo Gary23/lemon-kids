@@ -10,6 +10,7 @@ import com.lemonkids.shared.repository.DeviceStatusRepository
 import com.lemonkids.shared.repository.FamilyRepository
 import com.lemonkids.shared.repository.GrowthRepository
 import com.lemonkids.shared.repository.KnownCharacterRepository
+import com.lemonkids.shared.repository.LiteracySettingsRepository
 import com.lemonkids.shared.repository.ChildLiteracyCharacterRepository
 import com.lemonkids.shared.repository.RecognizedCharacterRepository
 import com.lemonkids.shared.repository.RewardRepository
@@ -25,6 +26,7 @@ import com.lemonkids.shared.repository.impl.SupabaseDeviceStatusRepository
 import com.lemonkids.shared.repository.impl.SupabaseFamilyRepository
 import com.lemonkids.shared.repository.impl.SupabaseGrowthRepository
 import com.lemonkids.shared.repository.impl.SupabaseKnownCharacterRepository
+import com.lemonkids.shared.repository.impl.SupabaseLiteracySettingsRepository
 import com.lemonkids.shared.repository.impl.SupabaseChildLiteracyCharacterRepository
 import com.lemonkids.shared.repository.impl.SupabaseRecognizedCharacterRepository
 import com.lemonkids.shared.repository.impl.SupabasePomodoroRepository
@@ -68,6 +70,9 @@ abstract class SharedRepositoryModule {
 
     @Binds
     abstract fun bindKnownCharacterRepository(impl: SupabaseKnownCharacterRepository): KnownCharacterRepository
+
+    @Binds
+    abstract fun bindLiteracySettingsRepository(impl: SupabaseLiteracySettingsRepository): LiteracySettingsRepository
 
     @Binds
     abstract fun bindChildLiteracyCharacterRepository(impl: SupabaseChildLiteracyCharacterRepository): ChildLiteracyCharacterRepository

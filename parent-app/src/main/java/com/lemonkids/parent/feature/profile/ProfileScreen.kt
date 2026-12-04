@@ -54,6 +54,7 @@ fun ProfileScreen(
     onCategoryManageClick: () -> Unit,
     onRewardManageClick: () -> Unit,
     onBadgeProgressClick: () -> Unit,
+    onParameterSettingsClick: () -> Unit = {},
     onRecycleBinClick: () -> Unit,
     onDeviceStatusLogClick: () -> Unit,
     onReadingDiagnosticClick: () -> Unit,
@@ -237,6 +238,24 @@ fun ProfileScreen(
                     Column {
                         Text("勋章进度", fontWeight = FontWeight.Bold)
                         Text("按孩子记录学习累计数量", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(">", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Card(
+                modifier = Modifier.fillMaxWidth().clickable { onParameterSettingsClick() }
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("参数设置", fontWeight = FontWeight.Bold)
+                        Text("设置认字端每日每组字数", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(">", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

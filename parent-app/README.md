@@ -18,6 +18,7 @@
 | 使用监管 | `feature/monitor/MonitorScreen.kt`、`MonitorViewModel.kt` |
 | 家庭、分类、回收站、日志 | `feature/profile/` |
 | 认字诊断记录与字段说明 | `feature/profile/ReadingDiagnosticScreen.kt`、`ReadingDiagnosticGuide.kt` |
+| 认字参数设置 | `feature/profile/ParameterSettingsScreen.kt`、`ParameterSettingsViewModel`；按孩子设置每日每组字数，经 `:shared` 的 `LiteracySettingsRepository` 读写 |
 | 奖励管理 | `feature/profile/RewardManageScreen.kt`、`RewardManageViewModel.kt`；经 `:shared` 奖励仓库维护家庭奖励目录 |
 
 ## 任务约束
@@ -41,6 +42,7 @@
 - 每张专项勋章卡可点“查看详情”打开只读弹窗，滚动查看全部等级的名称、本级经验值和累计门槛。固定上限项目显示 6 级，学期项目显示 12 级并单列六年目标；英语阅读显示 A～Z 共 26 级的本级篇数和完成本级后的累计篇数。勋章经验值按该勋章的单位计量，与任务总等级 EXP 分开；查看详情不会修改进度。
 - 勋章保存按孩子隔离并核对服务端结果；真正的版本冲突提示最新值、保留当前输入供家长核对。失败时不显示含请求头的底层异常。现行专项进度只由家长录入，与任务完成、任务库和积分无关；孩子端的读取与展示按独立流程交付。
 - 新增或编辑奖励时可从相册选择一张静态 JPEG、PNG 或 WebP 图片，预览后保存，也可替换或移除；图片会缩至最长边不超过 1600 像素并转为不超过 5 MB 的 JPEG，WebP 原文件和动画不会保留。列表及再次编辑时优先显示上传图片，无图或加载失败时显示浅灰色图片区；读取失败可重试，读取或上传失败会提示错误，保存失败不写入失效图片路径。图片只对本家庭已登录成员可读，仅本家庭家长可上传或删除。上线前须先部署 `../supabase/sql/20261004_reward_images.sql` 的字段与私有存储桶迁移。
+- 在“我的 > 参数设置”按孩子设置柠檬认字每日每组字数，范围 1～99，默认 6。保存后严格在次日 00:00（北京时间）生效，当天认字分组不变；同日多次修改只覆盖次日值，改回当前生效值会取消次日变更。页面区分布局“今日生效”和“明日（次日）起生效”，读取失败时保留页面并提示。依赖先部署 `../supabase/sql/20261204_literacy_group_size_setting.sql`；认字端读取同一配置的能力在认字端流程单独交付。
 
 ## 路由与跨端约束
 
