@@ -131,7 +131,8 @@ data class SavedLiteracyTasks(
 @HiltViewModel
 class ReadingEvaluationViewModel @Inject constructor(
     private val supabase: SupabaseClient,
-    private val sessionRecoveryCoordinator: SessionRecoveryCoordinator
+    private val sessionRecoveryCoordinator: SessionRecoveryCoordinator,
+    private val practiceProgressRemoteDataSource: LiteracyPracticeProgressRemoteDataSource
 ) : ViewModel() {
     private val auth get() = supabase.pluginManager.getPlugin(Auth)
     private val json = Json { ignoreUnknownKeys = true }
@@ -267,36 +268,14 @@ class ReadingEvaluationViewModel @Inject constructor(
     }.onFailure { Log.w("ReadingEvaluation", "诊断上报失败：${it.javaClass.simpleName}") }
 
     /** 首页加载时读取同一绑定码在其他设备产生的当天朗读进度。 */
-    suspend fun loadPracticeProgress(): Result<PracticeProgressSyncResult> = runCatching {
-        val response = request("""{"action":"get_literacy_practice_progress"}""")
-        fun parseProgress(name: String): List<SyncedPracticeProgress> = (response[name]?.jsonArray ?: emptyList())
-            .map { item ->
-            val value = item.jsonObject
-            SyncedPracticeProgress(
-                contentSource = ReadingContentSource.entries.firstOrNull {
-                    it.wireValue == value.requiredString("contentSource")
-                } ?: error("云端返回了未知内容来源"),
-                literacyCharacterId = value.requiredString("literacyCharacterId"),
-                targetType = value.requiredString("targetType"),
-                itemOrder = value.requiredString("itemOrder").toInt(),
-                correctReadings = value.requiredString("correctReadings").toInt()
-            )
-        }
-        PracticeProgressSyncResult(
-            progress = parseProgress("progress"),
-            resets = parseProgress("resets")
-        )
-    }
+    suspend fun loadPracticeProgress(): Result<PracticeProgressSyncResult> =
+        practiceProgressRemoteDataSource.loadPracticeProgress()
 
     /**
      * 后台写入当天的累计次数。服务端按最大值合并，因此多设备并发上传不会使星数倒退。
      */
-    suspend fun syncPracticeProgress(target: ReadingTarget, correctReadings: Int): Result<Int> = runCatching {
-        val response = request(
-            """{"action":"record_literacy_practice_progress","literacyCharacterId":"${target.literacyCharacterId.jsonEscape()}","targetType":"${target.targetType.jsonEscape()}","contentSource":"${target.contentSource.wireValue}","itemOrder":${target.itemOrder},"correctReadings":$correctReadings${target.sentenceText?.let { ",\"sentenceText\":\"${it.jsonEscape()}\"" }.orEmpty()}${target.wordText?.let { ",\"wordText\":\"${it.jsonEscape()}\"" }.orEmpty()}}"""
-        )
-        response.requiredString("correctReadings").toInt()
-    }
+    suspend fun syncPracticeProgress(target: ReadingTarget, correctReadings: Int): Result<Int> =
+        practiceProgressRemoteDataSource.syncPracticeProgress(target, correctReadings)
 
     /**
      * 家长点击“通过”时，先把点击前的字词句星级交给可信服务端写入审计表。
@@ -465,22 +444,26 @@ class ReadingEvaluationViewModel @Inject constructor(
      */
     suspend fun saveRecognizedLiteracyTasks(
         characters: String,
-        tasks: List<GeneratedLiteracyTask>
+        tasks: List<GeneratedLiteracyTask>,
+        recognizedDate: LocalDate? = null
     ): Result<SavedLiteracyTasks> = saveGeneratedLiteracyTasks(
         action = "save_recognized_literacy_tasks",
         characters = characters,
-        tasks = tasks
+        tasks = tasks,
+        recognizedDate = recognizedDate
     )
 
     suspend fun saveHelpedCharacter(
         helpRequestId: String,
         character: String,
-        tasks: List<GeneratedLiteracyTask>
+        tasks: List<GeneratedLiteracyTask>,
+        recognizedDate: LocalDate? = null
     ): Result<SavedLiteracyTasks> = saveGeneratedLiteracyTasks(
         action = "save_helped_character",
         characters = character,
         tasks = tasks,
-        helpRequestId = helpRequestId
+        helpRequestId = helpRequestId,
+        recognizedDate = recognizedDate
     ).mapCatching { saved ->
         check(character in saved.createdCharacters || character in saved.skippedRecognizedCharacters) {
             "目标字未加入已认识，请重试"
@@ -492,7 +475,8 @@ class ReadingEvaluationViewModel @Inject constructor(
         action: String,
         characters: String,
         tasks: List<GeneratedLiteracyTask>,
-        helpRequestId: String? = null
+        helpRequestId: String? = null,
+        recognizedDate: LocalDate? = null
     ): Result<SavedLiteracyTasks> = runCatching {
         val serializedTasks = tasks.joinToString(prefix = "[", postfix = "]") { task ->
             val words = task.words.joinToString(prefix = "[", postfix = "]") { word ->
@@ -500,8 +484,9 @@ class ReadingEvaluationViewModel @Inject constructor(
             }
             """{"character":"${task.character.jsonEscape()}","words":$words,"sentence":${task.sentence.toRequestJson()}}"""
         }
+        val recognizedDateField = recognizedDate?.let { ""","recognizedDate":"${it.toString().jsonEscape()}"""" }.orEmpty()
         val response = request(
-            """{"action":"$action","characters":"${characters.jsonEscape()}","items":$serializedTasks${helpRequestId?.let { ",\"helpRequestId\":\"${it.jsonEscape()}\"" }.orEmpty()}}"""
+            """{"action":"$action","characters":"${characters.jsonEscape()}","items":$serializedTasks${helpRequestId?.let { ",\"helpRequestId\":\"${it.jsonEscape()}\"" }.orEmpty()}$recognizedDateField}"""
         )
         val generated = response.requiredObject("generated")
         val createdCharacters = generated["created"]

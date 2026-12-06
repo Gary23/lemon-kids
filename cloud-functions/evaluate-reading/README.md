@@ -37,7 +37,7 @@ CAM 用户（不是 `evaluate-reading` 的执行角色）还必须仅对该目�
 4. 在现有 Web 函数的“代码”页上传 ZIP，并保存发布到 `$LATEST`。
 5. 访问函数 URL 时仍保持“开放”；函数内部会强制校验 `Authorization: Bearer <Supabase access token>`。
 
-当前待部署包为 [`evaluate-reading-web-20261119-grouped-word-rollback.zip`](evaluate-reading-web-20261119-grouped-word-rollback.zip)，新增认字朗读失败诊断原因 `nonzero_match_tag`、`missing_match_tag`，规则版本为 `match-tag-0-pron-accuracy-60-50-30-v2`；历史原因仍可接收。此包已完成自动测试，待上传部署；Pad 朗读人工测试由用户另日进行。此前已交付包 `evaluate-reading-web-20261019-smart-add-preview-format.zip` 包含智能添加识字预览的句子格式兼容、格式诊断，以及此前的认字失败诊断上报与家长受控查询。预览生成器接受 DeepSeek 返回的非空字符串句子或 `{text}` 对象，统一为 `{text}` 后执行目标字及字库校验；保存入口仍要求对象句子。格式失败与字库越界分别返回对应提示，日志只记录目标字、失败类别和字段类型。用户已上传部署包并确认 Pad 人工测试通过。查询复用现有腾讯云地域和 CAM 密钥，按固定事件检索 CLS 日志，再由服务端核对孩子哈希并解析 `SCF_Message`；因此事件名须可检索，哈希无需单独建立全文索引。现有 CAM 密钥须获授该主题 `cls:SearchLog` 权限。若家长端提示“诊断日志查询服务暂不可用”，在函数运行日志中检索 `READING_DIAGNOSTIC_CLS_SEARCH_FAILED` 的 `code`、`requestId`。若家长端成功刷新但显示空记录，检索 `READING_DIAGNOSTIC_CLS_EMPTY` 的各阶段计数及结构计数 `shapes`；该日志不含日志正文、密钥、孩子 ID 或哈希。缺少主题 ID 时家长端提示服务未配置。
+当前已交付部署包为 [`evaluate-reading-web-20261206-recognized-date.zip`](evaluate-reading-web-20261206-recognized-date.zip)，为 `save_recognized_literacy_tasks` 和 `save_helped_character` 增加可选的 `recognizedDate`（`YYYY-MM-DD`，北京时间且不能晚于今天）校验与落库透传：选历史日期时写入对应日期的 `recognized_at`（并同步根任务 `learned_at`），选今天或不传时保持实时 `now()` 兼容旧版客户端。部署前须先执行 `supabase/sql/20261206_recognized_character_custom_date.sql` 与核验脚本；已随认字端完成 Pad 真机人工测试。此前待部署包 [`evaluate-reading-web-20261119-grouped-word-rollback.zip`](evaluate-reading-web-20261119-grouped-word-rollback.zip) 新增认字朗读失败诊断原因 `nonzero_match_tag`、`missing_match_tag`，规则版本为 `match-tag-0-pron-accuracy-60-50-30-v2`；历史原因仍可接收。此前已交付包 `evaluate-reading-web-20261019-smart-add-preview-format.zip` 包含智能添加识字预览的句子格式兼容、格式诊断，以及此前的认字失败诊断上报与家长受控查询。预览生成器接受 DeepSeek 返回的非空字符串句子或 `{text}` 对象，统一为 `{text}` 后执行目标字及字库校验；保存入口仍要求对象句子。格式失败与字库越界分别返回对应提示，日志只记录目标字、失败类别和字段类型。用户已上传部署包并确认 Pad 人工测试通过。查询复用现有腾讯云地域和 CAM 密钥，按固定事件检索 CLS 日志，再由服务端核对孩子哈希并解析 `SCF_Message`；因此事件名须可检索，哈希无需单独建立全文索引。现有 CAM 密钥须获授该主题 `cls:SearchLog` 权限。若家长端提示“诊断日志查询服务暂不可用”，在函数运行日志中检索 `READING_DIAGNOSTIC_CLS_SEARCH_FAILED` 的 `code`、`requestId`。若家长端成功刷新但显示空记录，检索 `READING_DIAGNOSTIC_CLS_EMPTY` 的各阶段计数及结构计数 `shapes`；该日志不含日志正文、密钥、孩子 ID 或哈希。缺少主题 ID 时家长端提示服务未配置。
 
 此前交付包 `evaluate-reading-web-20261010-helped-recognized-check.zip` 包含帮助记录的已认识状态检查。部署前需执行 `supabase/sql/20261009_helped_character_recognized_content.sql`；补充功能无新增 SQL 迁移。既有认字迁移之后已按顺序执行 `supabase/sql/20260823_literacy_phonetic_assets.sql`、`supabase/sql/20260823_literacy_phonetic_asset_lifecycle_atomic.sql`、`supabase/sql/20260827_smart_add_recognized_literacy_tasks.sql`、`supabase/sql/20260827_smart_add_recognized_existing_task_fix.sql`、`supabase/sql/20260903_literacy_practice_progress_sync.sql`、`supabase/sql/20260907_literacy_daily_task_snapshot.sql`、`supabase/sql/20260912_smart_add_recognized_to_pending.sql`、`supabase/sql/20260920_literacy_parent_pass_records.sql`；智能添加可在同一事务中创建根任务并立即转入已认识，同时仅限制未完成同字任务，允许保留和再次创建已完成历史任务；已认识字重新添加到待认识时会原子删除旧已认识记录及其音素资产，再写入新的待认识任务，重新添加到已认识时则更新收录时间置顶。朗读进度迁移创建同码多设备共享的当天进度表，任务快照迁移固定同一孩子当天各 Pad 展示的待认识任务及顺序；家长通过记录会保存点击前的星级快照、同步补满进度并允许当天撤销恢复，删除和清空操作会严格按当前登录孩子的范围执行。TTS 生成结果会同时回写已认识记录。评测函数使用的 CAM 身份仍需具有目标 `generate-literacy-audio` 函数的 `scf:InvokeFunction` 权限。
 
@@ -69,7 +69,7 @@ Android 进入认字页时先调用一次 `issue_credentials` 领取 STS；凭�
 
 认字端“我的 → 智能添加识字”先调用 `preview_literacy_tasks`：输入只允许汉字，去重后每次最多 12 个。DeepSeek 只返回字、词、句文本，预览页仅允许编辑词句。保存时服务端会在同一数据库事务内创建待认识任务及 `pending` 音素资产；随后用 `pinyin-pro` 按完整词句生成腾讯数字拼音，例如“组长”为 `zu3 zhang3`，“长城”为 `chang2 cheng2`。轻声位置保存为 `null`，绝不伪造 `0`、`5` 或一声。长按词、句中的任意字时，云函数仍会实时查询 `known_characters`：在字库内才写入帮助请求表，字库外字直接返回 `skipped`，不留记录。
 
-家长确认后，客户端可调用 `save_literacy_tasks` 添加到待认识，或调用 `save_recognized_literacy_tasks` 添加到已认识；两者均提交原输入字和未删除的 `items`。后者对新字仍创建同样的根任务，再在同一数据库事务中强制复用完成迁移并进入 `recognized_characters`，不会因点读状态进入字库；输入已认识字时仅更新其收录时间置顶。输入已认识字并保存到待认识时，会在同一数据库事务中删除旧 `recognized_characters` 记录及其音素资产，再创建新的待认识任务。服务端会重新读取最新字库用于标记和字词句校验；字库已有字、以及历史上已完成的同字任务，仍可再次写入 `child_literacy_characters`。仅未完成的同字任务会以“待认识”提示跳过；删除的整组也不会提交或写入。成功写入后，会立即以异步事件定向触发每条新任务的音频生成；客户端不会等待 MP3 合成完成，原定时扫描不受影响。
+家长确认后，客户端可调用 `save_literacy_tasks` 添加到待认识，或调用 `save_recognized_literacy_tasks` 添加到已认识；两者均提交原输入字和未删除的 `items`，`save_recognized_literacy_tasks` 可选传 `recognizedDate`（`YYYY-MM-DD`，北京时间且不晚于今天）。后者对新字仍创建同样的根任务，再在同一数据库事务中强制复用完成迁移并进入 `recognized_characters`（选历史日期时同步写入 `recognized_at` 与根任务 `learned_at`），不会因点读状态进入字库；输入已认识字时仅更新其收录时间为选定日期（默认置顶到今天）。输入已认识字并保存到待认识时，会在同一数据库事务中删除旧 `recognized_characters` 记录及其音素资产，再创建新的待认识任务。服务端会重新读取最新字库用于标记和字词句校验；字库已有字、以及历史上已完成的同字任务，仍可再次写入 `child_literacy_characters`。仅未完成的同字任务会以“待认识”提示跳过；删除的整组也不会提交或写入。成功写入后，会立即以异步事件定向触发每条新任务的音频生成；客户端不会等待 MP3 合成完成，原定时扫描不受影响。
 
 ```json
 {
@@ -90,6 +90,7 @@ Android 进入认字页时先调用一次 `issue_credentials` 领取 STS；凭�
 {
   "action": "save_recognized_literacy_tasks",
   "characters": "春夏秋冬",
+  "recognizedDate": "2026-12-05",
   "items": [{"character":"春","words":[{"text":"春天"}],"sentence":{"text":"春天来了我们一起看花"}}]
 }
 ```
@@ -205,7 +206,7 @@ Android 进入认字页时先调用一次 `issue_credentials` 领取 STS；凭�
 ```
 
 ```json
-{"action":"save_helped_character","helpRequestId":"帮助记录 UUID","items":[{"character":"春","words":[{"text":"春天"}],"sentence":{"text":"春天来了"}}]}
+{"action":"save_helped_character","helpRequestId":"帮助记录 UUID","recognizedDate":"2026-12-05","items":[{"character":"春","words":[{"text":"春天"}],"sentence":{"text":"春天来了"}}]}
 ```
 
 ## 评测模式

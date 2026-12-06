@@ -664,7 +664,32 @@ async function checkHelpedCharacter(childId, helpRequestId) {
   return { character, alreadyRecognized: Boolean(recognized?.length) };
 }
 
-async function saveHelpedCharacter(childId, helpRequestId, rawItems) {
+function resolveRecognizedAt(rawRecognizedDate, today = chinaToday()) {
+  if (rawRecognizedDate === undefined || rawRecognizedDate === null || rawRecognizedDate === '') {
+    return null;
+  }
+  if (typeof rawRecognizedDate !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(rawRecognizedDate)) {
+    throw new HttpError(400, '收录日期格式不正确');
+  }
+  const [year, month, day] = rawRecognizedDate.split('-').map(Number);
+  const parsed = new Date(Date.UTC(year, month - 1, day));
+  if (
+    parsed.getUTCFullYear() !== year
+    || parsed.getUTCMonth() + 1 !== month
+    || parsed.getUTCDate() !== day
+  ) {
+    throw new HttpError(400, '收录日期不存在');
+  }
+  if (rawRecognizedDate > today) {
+    throw new HttpError(400, '收录日期不能晚于今天');
+  }
+  // 选今天时走默认 now()，保留同一天内先后顺序且兼容旧版 SQL；
+  // 选历史日期时统一落到北京时间当日中午，避免 UTC 偏移跨日。
+  return rawRecognizedDate === today ? null : `${rawRecognizedDate}T12:00:00+08:00`;
+}
+
+async function saveHelpedCharacter(childId, helpRequestId, rawItems, rawRecognizedDate = undefined) {
+  const recognizedAt = resolveRecognizedAt(rawRecognizedDate);
   const character = await loadHelpedCharacter(childId, helpRequestId);
   const recognized = await supabase(`recognized_characters?select=id&child_id=eq.${encodeURIComponent(childId)}&character=eq.${encodeURIComponent(character)}&limit=1`);
   if (recognized?.length) throw new HttpError(409, '该字已在已认识的字中，无需重复添加');
@@ -672,10 +697,16 @@ async function saveHelpedCharacter(childId, helpRequestId, rawItems) {
   const tasks = validateGeneratedTasks({ items: rawItems }, [character], allowed, { allowOutOfLibraryWords: true });
   const pending = await supabase(`child_literacy_characters?select=id&child_id=eq.${encodeURIComponent(childId)}&character=eq.${encodeURIComponent(character)}&learned_at=is.null&limit=1`);
   if (pending?.length) {
+    const rpcBody = {
+      p_child_id: childId,
+      p_character: character,
+      p_words: tasks[0].words,
+      p_sentences: [tasks[0].sentence],
+      ...(recognizedAt !== null ? { p_recognized_at: recognizedAt } : {})
+    };
     const taskId = await supabase('rpc/complete_pending_literacy_content_from_help', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ p_child_id: childId, p_character: character,
-        p_words: tasks[0].words, p_sentences: [tasks[0].sentence] })
+      body: JSON.stringify(rpcBody)
     });
     if (!taskId) throw new HttpError(500, '待认识字收录失败');
     const created = [{ id: taskId, character }];
@@ -683,7 +714,14 @@ async function saveHelpedCharacter(childId, helpRequestId, rawItems) {
     await generatePhoneticAssets(4);
     return { created, knownCharacters: [], skippedExistingCharacters: [], skippedRecognizedCharacters: [] };
   }
-  const generated = await saveGeneratedLiteracyTasks(childId, character, rawItems, 'recognized', true);
+  const generated = await saveGeneratedLiteracyTasks(
+    childId,
+    character,
+    rawItems,
+    'recognized',
+    true,
+    rawRecognizedDate
+  );
   if (!generated.created.some((item) => item.character === character)) {
     throw new HttpError(409, '目标字未能加入已认识，请重试');
   }
@@ -692,10 +730,18 @@ async function saveHelpedCharacter(childId, helpRequestId, rawItems) {
   return generated;
 }
 
-async function saveGeneratedLiteracyTasks(childId, rawCharacters, rawItems, destination = 'pending', rejectRecognized = false) {
+async function saveGeneratedLiteracyTasks(
+  childId,
+  rawCharacters,
+  rawItems,
+  destination = 'pending',
+  rejectRecognized = false,
+  rawRecognizedDate = undefined
+) {
   if (!['pending', 'recognized'].includes(destination)) {
     throw new HttpError(400, '保存目标不正确');
   }
+  const recognizedAt = destination === 'recognized' ? resolveRecognizedAt(rawRecognizedDate) : null;
   const requestedCharacters = normalizeRequestedCharacters(rawCharacters);
   if (!Array.isArray(rawItems)) throw new HttpError(400, 'items 必须是识字任务数组');
   if (rawItems.some((item) => !requestedCharacters.includes(item?.character))) {
@@ -707,7 +753,7 @@ async function saveGeneratedLiteracyTasks(childId, rawCharacters, rawItems, dest
     loadRecognizedLiteracyCharacters(childId)
   ]);
   // 字库已有字及历史已完成任务均允许再次创建；未完成同字任务不能覆盖。
-  // 已认识字则可转回待认识，或在“添加到已认识”时重新置顶。
+  // 已认识字则可转回待认识，或在“添加到已认识”时更新收录时间。
   const knownCharactersInRequest = requestedCharacters.filter((character) => knownCharactersAtStart.has(character));
   const skippedRecognizedCharacters = requestedCharacters.filter((character) => recognizedCharacters.has(character));
   if (rejectRecognized && skippedRecognizedCharacters.length) {
@@ -727,7 +773,7 @@ async function saveGeneratedLiteracyTasks(childId, rawCharacters, rawItems, dest
   ]);
   const allowedCharacters = new Set([...knownCharacters, ...requestedCharacters]);
   // 家长可删除整组字词句；只校验并保存仍在提交列表中的项目。
-  // 添加到已认识时，已有复习字只需置顶，不用再创建一份根任务。
+  // 添加到已认识时，已有复习字只需更新收录时间，不用再创建一份根任务。
   const itemsToSave = rawItems.filter(
     (item) => charactersToCreate.includes(item.character)
       && (destination === 'pending' || !recognizedCharacters.has(item.character))
@@ -743,11 +789,11 @@ async function saveGeneratedLiteracyTasks(childId, rawCharacters, rawItems, dest
   const recognizedCharactersInItems = new Set(
     rawItems.map((item) => item?.character).filter((character) => recognizedCharacters.has(character))
   );
-  // 已认识入口中，原本就在已认识列表里的字不新建任务，只更新收录时间使其置顶。
+  // 已认识入口中，原本就在已认识列表里的字不新建任务，只更新收录时间为选定日期（默认置顶到今天）。
   // 若家长在预览中删除该卡片，则不做任何变更。
   if (destination === 'recognized') {
     await Promise.all(
-      [...recognizedCharactersInItems].map((character) => topRecognizedCharacterByCharacter(childId, character))
+      [...recognizedCharactersInItems].map((character) => topRecognizedCharacterByCharacter(childId, character, recognizedAt))
     );
   }
   if (!generatedTasks.length) {
@@ -772,6 +818,12 @@ async function saveGeneratedLiteracyTasks(childId, rawCharacters, rawItems, dest
   // “已认识”入口仍创建同样的根任务，但数据库 RPC 会在同一事务内固定按
   // has_character_audio_point_read=true 完成它，复用既有任务→已认识及音素迁移逻辑。
   // 该值不接受客户端控制，因此绝不会误走“未点读→字库”分支。
+  const rpcBody = {
+    p_child_id: childId,
+    p_family_id: familyId,
+    p_rows: rows,
+    ...(destination === 'recognized' && recognizedAt !== null ? { p_recognized_at: recognizedAt } : {})
+  };
   const created = await supabase(
     destination === 'recognized'
       ? 'rpc/create_recognized_literacy_tasks_with_phonetic_assets'
@@ -779,11 +831,7 @@ async function saveGeneratedLiteracyTasks(childId, rawCharacters, rawItems, dest
     {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      p_child_id: childId,
-      p_family_id: familyId,
-      p_rows: rows
-    })
+    body: JSON.stringify(rpcBody)
     }
   );
   return {
@@ -1551,20 +1599,20 @@ async function topRecognizedCharacter(childId, recognizedCharacterId) {
 }
 
 /** 智能添加按汉字处理已有复习卡，服务端仍限定为当前孩子的数据。 */
-async function topRecognizedCharacterByCharacter(childId, character) {
-  const recognizedAt = new Date().toISOString();
+async function topRecognizedCharacterByCharacter(childId, character, recognizedAt = null) {
+  const nextRecognizedAt = recognizedAt || new Date().toISOString();
   const updated = await supabase(
     `recognized_characters?child_id=eq.${encodeURIComponent(childId)}&character=eq.${encodeURIComponent(character)}`,
     {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
-      body: JSON.stringify({ recognized_at: recognizedAt })
+      body: JSON.stringify({ recognized_at: nextRecognizedAt })
     }
   );
   if (!Array.isArray(updated) || updated.length !== 1) {
     throw new HttpError(404, `未找到已认识汉字“${character}”`);
   }
-  return { recognizedAt: updated[0].recognized_at || recognizedAt };
+  return { recognizedAt: updated[0].recognized_at || nextRecognizedAt };
 }
 
 async function loadRecognizedArchiveTarget(childId, recognizedCharacterId) {
@@ -1926,7 +1974,7 @@ async function handler(event) {
     return response(200, { status: 'checked', helpedCharacter: await checkHelpedCharacter(childId, body.helpRequestId) });
   }
   if (body.action === 'save_helped_character') {
-    return response(201, { status: 'recognized_created', generated: await saveHelpedCharacter(childId, body.helpRequestId, body.items) });
+    return response(201, { status: 'recognized_created', generated: await saveHelpedCharacter(childId, body.helpRequestId, body.items, body.recognizedDate) });
   }
   if (body.action === 'save_literacy_tasks') {
     const generated = await saveGeneratedLiteracyTasks(childId, body.characters, body.items);
@@ -1935,7 +1983,7 @@ async function handler(event) {
     return response(201, { status: 'created', generated, audioGeneration, phoneticGeneration });
   }
   if (body.action === 'save_recognized_literacy_tasks') {
-    const generated = await saveGeneratedLiteracyTasks(childId, body.characters, body.items, 'recognized');
+    const generated = await saveGeneratedLiteracyTasks(childId, body.characters, body.items, 'recognized', false, body.recognizedDate);
     // 新建根任务已经在数据库内完成迁移；TTS 仍按根任务生成，迁移脚本中的 trigger
     // 会将资产同时关联至已认识记录，使生成的 URL 同步回写两张表。
     const audioGeneration = await triggerNewLiteracyTaskAudio(generated.created);
@@ -1977,5 +2025,7 @@ exports._private = {
   parentPassProgressEntries,
   isSameChinaDay,
   validateDiagnostic,
-  diagnosticChildHash
+  diagnosticChildHash,
+  resolveRecognizedAt,
+  saveGeneratedLiteracyTasks
 };

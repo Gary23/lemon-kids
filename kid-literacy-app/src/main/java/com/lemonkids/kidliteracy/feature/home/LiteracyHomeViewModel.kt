@@ -3,6 +3,13 @@ package com.lemonkids.kidliteracy.feature.home
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import android.util.Log
+import com.lemonkids.kidliteracy.feature.reading.LiteracyPracticeProgressRemoteDataSource
+import com.lemonkids.kidliteracy.feature.reading.LiteracyPracticeProgressStoreFactory
+import com.lemonkids.kidliteracy.feature.reading.PracticeProgressSyncResult
+import com.lemonkids.kidliteracy.feature.reading.ReadingContentSource
+import com.lemonkids.kidliteracy.feature.reading.ReadingTarget
+import com.lemonkids.kidliteracy.feature.reading.practiceProgressKey
+import com.lemonkids.kidliteracy.feature.reading.requiredCorrectReadings
 import com.lemonkids.shared.model.ChildLiteracyCharacter
 import com.lemonkids.shared.model.ChildLiteracySettings
 import com.lemonkids.shared.model.LiteracySettingsRules
@@ -28,7 +35,9 @@ data class LiteracyHomeUiState(
     val isLoading: Boolean = true,
     val groups: List<LiteracyCharacterGroup> = emptyList(),
     /** 每次成功刷新首页时递增，用于使仅内存的评测缓存准确失效。 */
-    val dataVersion: Long = 0
+    val dataVersion: Long = 0,
+    /** 标记本次加载是否已合并云端当天朗读进度，避免组合层重复请求。 */
+    val remotePracticeProgressSynced: Boolean = false
 )
 
 data class LiteracyCharacterGroup(
@@ -75,7 +84,10 @@ class LiteracyHomeViewModel @Inject constructor(
     private val characterRepository: ChildLiteracyCharacterRepository,
     private val recognizedCharacterRepository: RecognizedCharacterRepository,
     private val literacySettingsRepository: LiteracySettingsRepository,
-    private val dailyTaskSnapshotStore: DailyLiteracyTaskSnapshotStore
+    private val dailyTaskSnapshotStore: DailyLiteracyTaskSnapshotStore,
+    private val dailyRecognizedGroupSnapshotStore: DailyRecognizedGroupSnapshotStore,
+    private val practiceProgressRemoteDataSource: LiteracyPracticeProgressRemoteDataSource,
+    private val practiceProgressStoreFactory: LiteracyPracticeProgressStoreFactory
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(LiteracyHomeUiState())
@@ -85,12 +97,23 @@ class LiteracyHomeViewModel @Inject constructor(
     private var loadJob: Job? = null
 
     /**
+     * “已认识的字”存库物理删除后，从今日已认识快照移除对应单字，保持未存库字的锁定分组结构。
+     */
+    fun onRecognizedCharacterArchived(childId: String, recognizedCharacterId: String) {
+        dailyRecognizedGroupSnapshotStore.removeCharacter(childId, recognizedCharacterId)
+    }
+
+    /**
      * 每次回到首页或点击刷新都重新查询云端；当天待认识字由服务端共享快照固定。
      *
      * 每日每组字数（家长端配置，1～99，默认 6，严格次日北京时间 00:00 生效）在
-     * 这里与主数据并发拉取：不做本地缓存、不加额外短超时，全部结果汇合后先确定
-     * 生效字数、再生成分组，界面只按最终字数一次性渲染。配置真正失败时静默
-     * 兜底默认 6，绝不阻断首页，也不触发会话恢复；点击“刷新”即可恢复真实值。
+     * 这里与主数据及当天共享朗读进度并发拉取：不做本地缓存、不加额外短超时，全部结果汇合后
+     * 先确定生效字数，再按如下门控处理首页分组：
+     * - 待认识 1 组：完全不受刷新重分组影响，保持当天服务端共享快照（及本地回退）。
+     * - 已认识 3 组：先针对今日已有已认识快照合并云端进度（识别另一台 Pad 已读完或家长撤销）；
+     *   若 3 个已认识分组中任意一组已有至少 1 个整字读完的字（主字达标且全部非空词达标），
+     *   锁定保持当天已有分组不变（仅同步音频元数据），不再按日期重新分组；
+     *   若 3 组均无任何读完的字（或今日尚无快照），则按最新收录日期与生效字数重新分组并落盘快照。
      */
     fun load(childId: String) {
         if (childId.isBlank()) return
@@ -98,12 +121,13 @@ class LiteracyHomeViewModel @Inject constructor(
         loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             try {
-                // 参数获取时机：与已认识字、全部任务、服务端当天快照并发启动。
+                // 参数获取时机：与已认识字、全部任务、服务端当天快照、当天朗读进度并发启动。
                 // 待认识组由服务端 RPC 在同一事务内先读配置再选字，天然无竞态；
                 // 已认识 3 组与离线回退在下方 await() 汇合后才使用这里的结果。
                 val settingsResult = async { loadSettingsSafely(childId) }
                 val recognizedResult = async { loadRecentRecognizedCharacters(childId) }
                 val literacyResult = async { characterRepository.getCharacters(childId) }
+                val remoteProgressResult = async { loadRemotePracticeProgressSafely() }
                 // 将旧版本已有的本地当天快照作为首次升级时的候选，避免升级当天换题；
                 // 服务端已有快照时它不会覆盖服务端结果。
                 val localTodayTask = dailyTaskSnapshotStore.getToday(childId)
@@ -117,6 +141,7 @@ class LiteracyHomeViewModel @Inject constructor(
                 val recognized = recognizedResult.await()
                 val literacy = literacyResult.await()
                 val todayTasks = todayTaskResult.await()
+                val remoteProgress = remoteProgressResult.await().getOrNull()
 
                 // 严格先于分组生成：先从服务端结果解析当日生效字数（非法值兜底 6），
                 // 再把它传入已认识分组与离线回退，避免先按 6 渲染再二次重排。
@@ -149,12 +174,66 @@ class LiteracyHomeViewModel @Inject constructor(
                             maxCharacters = effectiveGroupSize
                         )
                     }
+                    val pendingGroups = todayTask?.toLearningGroup().orEmpty()
+                    val progressStore = practiceProgressStoreFactory.forChild(childId)
+                    val existingKnownSnapshot = dailyRecognizedGroupSnapshotStore.getToday(childId)
+
+                    // 在决定是否重新分组前，先针对既有已认识分组合并云端最新进度（含撤销通过），
+                    // 确保跨 Pad 已读完状态能准确触发锁定或撤销解锁。
+                    if (existingKnownSnapshot != null && remoteProgress != null) {
+                        val existingTargets = existingKnownSnapshot.flatMap(LiteracyCharacterGroup::practiceTargetsForSync)
+                        progressStore.applyRemoteProgressReset(
+                            remoteProgress.resets.associate { it.syncKey() to it.correctReadings },
+                            existingTargets
+                        )
+                        progressStore.mergeRemoteProgress(
+                            remoteProgress.progress.associate { it.syncKey() to it.correctReadings },
+                            existingTargets
+                        )
+                    }
+                    val progressBeforeDecision = progressStore.snapshot()
+                    val hasCompletedInSnapshot =
+                        existingKnownSnapshot?.hasAnyCompletedRecognizedCharacter(progressBeforeDecision) == true
+
+                    val knownGroups = if (existingKnownSnapshot != null && hasCompletedInSnapshot) {
+                        // 任意已认识分组已有读完的字：锁定当天既有分组不变，不按日期重分组，
+                        // 仅就地同步服务端最新音频 URL/版本元数据。
+                        val refreshed = existingKnownSnapshot.refreshKnownAudioFrom(recognized.getOrNull())
+                        if (refreshed != existingKnownSnapshot) {
+                            dailyRecognizedGroupSnapshotStore.replaceToday(childId, refreshed)
+                        }
+                        refreshed
+                    } else if (recognized.isSuccess) {
+                        val recalculated = recognized.getOrNull().orEmpty().toKnownGroups(effectiveGroupSize)
+                        if (recalculated.isNotEmpty()) {
+                            dailyRecognizedGroupSnapshotStore.replaceToday(childId, recalculated)
+                        } else {
+                            dailyRecognizedGroupSnapshotStore.clearToday(childId)
+                        }
+                        recalculated
+                    } else {
+                        existingKnownSnapshot.orEmpty()
+                    }
+
+                    // 新字优先：孩子进入首页后先看到当天待认识的字，再看到复习字。
+                    val finalGroups = pendingGroups + knownGroups
+                    if (remoteProgress != null && finalGroups.isNotEmpty()) {
+                        val finalTargets = finalGroups.flatMap(LiteracyCharacterGroup::practiceTargetsForSync)
+                        progressStore.applyRemoteProgressReset(
+                            remoteProgress.resets.associate { it.syncKey() to it.correctReadings },
+                            finalTargets
+                        )
+                        progressStore.mergeRemoteProgress(
+                            remoteProgress.progress.associate { it.syncKey() to it.correctReadings },
+                            finalTargets
+                        )
+                    }
+
                     _uiState.value = LiteracyHomeUiState(
                         isLoading = false,
                         dataVersion = _uiState.value.dataVersion + 1,
-                        // 新字优先：孩子进入首页后先看到当天待认识的字，再看到复习字。
-                        groups = todayTask?.toLearningGroup().orEmpty() +
-                            recognized.getOrNull().orEmpty().toKnownGroups(effectiveGroupSize)
+                        groups = finalGroups,
+                        remotePracticeProgressSynced = remoteProgress != null
                     )
                 } else {
                     // 主数据源都不可用时，保留已展示的数据，避免请求失败清空首页。
@@ -168,6 +247,15 @@ class LiteracyHomeViewModel @Inject constructor(
                 _uiState.update { it.copy(isLoading = false) }
             }
         }
+    }
+
+    private suspend fun loadRemotePracticeProgressSafely(): Result<PracticeProgressSyncResult> = try {
+        practiceProgressRemoteDataSource.loadPracticeProgress()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Log.w(DAILY_SNAPSHOT_LOG_TAG, "读取云端朗读进度失败，回退本地进度判断已认识分组状态", error)
+        Result.failure(error)
     }
 
     /**
@@ -357,3 +445,106 @@ internal fun DailyLiteracyTaskSnapshot.toLearningGroup(): List<LiteracyCharacter
             )
         )
     }.orEmpty()
+
+/** 返回待认识单字需要参与进度同步和读完判定的练习目标（字、词、句）。 */
+internal fun ChildLiteracyCharacter.pendingPracticeTargets(): List<ReadingTarget> = buildList {
+    add(ReadingTarget(id, "character", character, audioUrl = characterAudioUrl, audioVersion = characterAudioVersion))
+    words.forEachIndexed { index, example ->
+        example.text.takeIf { it.isNotBlank() }?.let { text ->
+            add(ReadingTarget(id, "word", text, audioUrl = example.audioUrl, audioVersion = example.audioVersion, itemOrder = index, wordText = text))
+        }
+    }
+    sentences.forEachIndexed { index, example ->
+        example.text.takeIf { it.isNotBlank() }?.let { text ->
+            add(ReadingTarget(id, "sentence", text, audioUrl = example.audioUrl, audioVersion = example.audioVersion, itemOrder = index, sentenceText = text))
+        }
+    }
+}
+
+/** 返回已认识复习单字的练习目标（仅主字与全部非空词语，与首页变绿口径一致）。 */
+internal fun RecognizedCharacter.recognizedPracticeTargets(characterRequiredReadings: Int): List<ReadingTarget> = buildList {
+    add(
+        ReadingTarget(
+            literacyCharacterId = id,
+            targetType = "character",
+            displayText = character,
+            audioUrl = characterAudioUrl,
+            audioVersion = characterAudioVersion,
+            contentSource = ReadingContentSource.RECOGNIZED,
+            characterRequiredReadings = characterRequiredReadings
+        )
+    )
+    words.forEachIndexed { index, example ->
+        example.text.takeIf { it.isNotBlank() }?.let { text ->
+            add(
+                ReadingTarget(
+                    literacyCharacterId = id,
+                    targetType = "word",
+                    displayText = text,
+                    audioUrl = example.audioUrl,
+                    audioVersion = example.audioVersion,
+                    itemOrder = index,
+                    wordText = text,
+                    contentSource = ReadingContentSource.RECOGNIZED
+                )
+            )
+        }
+    }
+}
+
+internal fun RecognizedCharacter.isRecognizedPracticeComplete(
+    practiceProgress: Map<String, Int>,
+    characterRequiredReadings: Int
+): Boolean = recognizedPracticeTargets(characterRequiredReadings).all { target ->
+    (practiceProgress[target.practiceProgressKey()] ?: 0) >= target.requiredCorrectReadings()
+}
+
+/**
+ * 判定已认识 3 个分组中是否已有任意一个读完的字（与首页字格变绿规则完全同源）。
+ *
+ * 仅部分点亮星星但未整字读完，或家长已撤销通过退回未读完时返回 false。
+ */
+internal fun List<LiteracyCharacterGroup>.hasAnyCompletedRecognizedCharacter(
+    practiceProgress: Map<String, Int>
+): Boolean = any { group ->
+    group.isKnown && group.recognizedCharacters.any { character ->
+        character.isRecognizedPracticeComplete(practiceProgress, group.recognizedCharacterRequiredReadings)
+    }
+}
+
+/** 首页当前可见的所有学习项目，用于将云端进度精确映射回本地卡片。 */
+internal fun LiteracyCharacterGroup.practiceTargetsForSync(): List<ReadingTarget> = buildList {
+    learningCharacters.forEach { addAll(it.pendingPracticeTargets()) }
+    recognizedCharacters.forEach { addAll(it.recognizedPracticeTargets(recognizedCharacterRequiredReadings)) }
+}
+
+/** 锁定分组保持组结构、日期与 2/2/1 门槛不变，仅按 id 同步最新音频元数据。 */
+private fun List<LiteracyCharacterGroup>.refreshKnownAudioFrom(
+    latestRecognized: List<RecognizedCharacter>?
+): List<LiteracyCharacterGroup> {
+    if (latestRecognized.isNullOrEmpty()) return this
+    val latestById = latestRecognized.associateBy { it.id }
+    return map { group ->
+        if (!group.isKnown) return@map group
+        val updatedCharacters = group.recognizedCharacters.map { cached ->
+            val latest = latestById[cached.id] ?: return@map cached
+            cached.copy(
+                characterAudioUrl = latest.characterAudioUrl,
+                characterAudioVersion = latest.characterAudioVersion,
+                characterAudioHash = latest.characterAudioHash,
+                words = cached.words.mapIndexed { index, cachedWord ->
+                    latest.words.getOrNull(index)
+                        ?.takeIf { it.text == cachedWord.text }
+                        ?.let {
+                            cachedWord.copy(
+                                audioUrl = it.audioUrl,
+                                audioVersion = it.audioVersion,
+                                audioHash = it.audioHash
+                            )
+                        } ?: cachedWord
+                }
+            )
+        }
+        group.copy(recognizedCharacters = updatedCharacters)
+    }
+}

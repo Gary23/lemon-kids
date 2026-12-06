@@ -153,7 +153,13 @@ import com.lemonkids.kidliteracy.feature.home.LiteracyCharacterGroup
 import com.lemonkids.kidliteracy.feature.home.DailyLiteracyTaskSnapshotStore
 import com.lemonkids.kidliteracy.feature.home.homeHeading
 import com.lemonkids.kidliteracy.feature.home.homeDateLabel
+import com.lemonkids.kidliteracy.feature.home.isRecognizedPracticeComplete
+import com.lemonkids.kidliteracy.feature.home.pendingPracticeTargets
+import com.lemonkids.kidliteracy.feature.home.practiceTargetsForSync
 import com.lemonkids.kidliteracy.feature.recognized.RecognizedCharactersViewModel
+import com.lemonkids.kidliteracy.feature.recognized.RecognizedDateSelector
+import com.lemonkids.kidliteracy.feature.recognized.chinaTodayDate
+import com.lemonkids.kidliteracy.feature.recognized.formatRecognizedDateInChina
 import com.lemonkids.kidliteracy.feature.help.HelpedCharacterGroup
 import com.lemonkids.kidliteracy.feature.help.HelpedCharactersViewModel
 import com.lemonkids.kidliteracy.feature.help.toHelpedCharacterGroups
@@ -616,6 +622,9 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
         homeViewModel.load(userId)
     }
     LaunchedEffect(userId, homeState.dataVersion) {
+        // 先读取 LiteracyHomeViewModel.load 在分组决策阶段已同步好的本地/云端最新进度，
+        // 让首页字格绿色完成态与已认识分组锁定状态保持完全一致。
+        practiceProgress = practiceProgressStore.snapshot()
         val batchId = "${homeState.dataVersion}:" + homeState.groups.joinToString(separator = "#") { group ->
             listOf(group.type.name, group.groupNumber.toString(), group.characters.joinToString("")).joinToString(":")
         }
@@ -625,44 +634,50 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
             readingEvaluationViewModel.beginPageCredentials()
 
             val targets = homeState.groups.flatMap(LiteracyCharacterGroup::practiceTargetsForSync)
-            readingEvaluationViewModel.loadPracticeProgress()
-                .onSuccess { remoteProgress ->
-                    practiceProgressStore.applyRemoteProgressReset(
-                        remoteProgress.resets.associate { it.syncKey() to it.correctReadings },
-                        targets
-                    )
-                    practiceProgressStore.mergeRemoteProgress(
-                        remoteProgress.progress.associate { it.syncKey() to it.correctReadings },
-                        targets
-                    )
-                    practiceProgress = practiceProgressStore.snapshot()
-
-                    // 离线时留下的记录在首页恢复网络后静默补传；只重试当前首页仍存在的项目。
-                    practiceProgressStore.queueExistingProgressForSync()
-                    val targetsByProgressKey = targets.associateBy(ReadingTarget::practiceProgressKey)
-                    practiceProgressStore.pendingProgress().forEach { (progressKey, count) ->
-                        targetsByProgressKey[progressKey]?.let { target ->
-                            scope.launch {
-                                readingEvaluationViewModel.syncPracticeProgress(target, count)
-                                    .onSuccess { confirmedCount ->
-                                        practiceProgressStore.mergeRemoteProgress(
-                                            mapOf(target.practiceProgressSyncKey() to confirmedCount),
-                                            listOf(target)
-                                        )
-                                        practiceProgressStore.markProgressSynced(progressKey, confirmedCount)
-                                        practiceProgress = practiceProgressStore.snapshot()
-                                    }
-                                    .onFailure { error ->
-                                        android.util.Log.w("LiteracyProgress", "待上传朗读进度同步失败", error)
-                                    }
-                            }
+            val syncedSuccessfully = if (homeState.remotePracticeProgressSynced) {
+                true
+            } else {
+                readingEvaluationViewModel.loadPracticeProgress()
+                    .onSuccess { remoteProgress ->
+                        practiceProgressStore.applyRemoteProgressReset(
+                            remoteProgress.resets.associate { it.syncKey() to it.correctReadings },
+                            targets
+                        )
+                        practiceProgressStore.mergeRemoteProgress(
+                            remoteProgress.progress.associate { it.syncKey() to it.correctReadings },
+                            targets
+                        )
+                        practiceProgress = practiceProgressStore.snapshot()
+                    }
+                    .onFailure { error ->
+                        // 云端读取失败不影响本地继续学习；待上传标记会留到下次首页加载。
+                        android.util.Log.w("LiteracyProgress", "读取共享朗读进度失败", error)
+                    }
+                    .isSuccess
+            }
+            if (syncedSuccessfully) {
+                // 离线时留下的记录在首页恢复网络后静默补传；只重试当前首页仍存在的项目。
+                practiceProgressStore.queueExistingProgressForSync()
+                val targetsByProgressKey = targets.associateBy(ReadingTarget::practiceProgressKey)
+                practiceProgressStore.pendingProgress().forEach { (progressKey, count) ->
+                    targetsByProgressKey[progressKey]?.let { target ->
+                        scope.launch {
+                            readingEvaluationViewModel.syncPracticeProgress(target, count)
+                                .onSuccess { confirmedCount ->
+                                    practiceProgressStore.mergeRemoteProgress(
+                                        mapOf(target.practiceProgressSyncKey() to confirmedCount),
+                                        listOf(target)
+                                    )
+                                    practiceProgressStore.markProgressSynced(progressKey, confirmedCount)
+                                    practiceProgress = practiceProgressStore.snapshot()
+                                }
+                                .onFailure { error ->
+                                    android.util.Log.w("LiteracyProgress", "待上传朗读进度同步失败", error)
+                                }
                         }
                     }
                 }
-                .onFailure { error ->
-                    // 云端读取失败不影响本地继续学习；待上传标记会留到下次首页加载。
-                    android.util.Log.w("LiteracyProgress", "读取共享朗读进度失败", error)
-                }
+            }
         }
     }
 
@@ -715,6 +730,9 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                         readingEvaluationViewModel.archiveRecognizedCharacter(character.id)
                     },
                     onArchived = { character ->
+                        // 存库会物理删除该已认识记录，先从当日已认识快照剔除再刷新首页，
+                        // 避免锁定分支继续展示已存库的汉字。
+                        homeViewModel.onRecognizedCharacterArchived(userId, character.id)
                         // 参数获取时机：“已认识的字”存库成功后刷新首页分组。
                         homeViewModel.load(userId)
                         notice = "${character.character} 已存入字库"
@@ -825,10 +843,10 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
             onPreview = { characters ->
                 readingEvaluationViewModel.previewLiteracyTasks(characters)
             },
-            onSave = { destination, characters, tasks ->
+            onSave = { destination, characters, tasks, recognizedDate ->
                 val result = when (destination) {
                     LiteracySaveDestination.PENDING -> readingEvaluationViewModel.saveLiteracyTasks(characters, tasks)
-                    LiteracySaveDestination.RECOGNIZED -> readingEvaluationViewModel.saveRecognizedLiteracyTasks(characters, tasks)
+                    LiteracySaveDestination.RECOGNIZED -> readingEvaluationViewModel.saveRecognizedLiteracyTasks(characters, tasks, recognizedDate)
                 }
                 if (result.isSuccess) {
                     val generated = result.getOrThrow()
@@ -861,8 +879,10 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                             append(
                                 if (destination == LiteracySaveDestination.PENDING) {
                                     "已从已认识移至待认识：$skippedRecognized"
-                                } else {
+                                } else if (recognizedDate == chinaTodayDate()) {
                                     "已置顶已认识字：$skippedRecognized"
+                                } else {
+                                    "已更新已认识日期（$recognizedDate）：$skippedRecognized"
                                 }
                             )
                         }
@@ -1056,7 +1076,7 @@ private fun LiteracyCharacterGroup.toLesson(practiceProgress: Map<String, Int>) 
     characters = characters,
     completedCharacterIds = if (isKnown) {
         recognizedCharacters
-            .filter { it.isPracticeComplete(practiceProgress, recognizedCharacterRequiredReadings) }
+            .filter { it.isRecognizedPracticeComplete(practiceProgress, recognizedCharacterRequiredReadings) }
             .map { it.id }
             .toSet()
     } else {
@@ -1328,12 +1348,6 @@ private fun RecognizedCharacter.toLiteracyCard(
     sentences = emptyList()
 )
 
-/** 已认识字复习只要求主字和词语满星，且使用其自身的一星词语规则。 */
-private fun RecognizedCharacter.isPracticeComplete(
-    practiceProgress: Map<String, Int>,
-    characterRequiredReadings: Int
-): Boolean = toLiteracyCard(practiceProgress, characterRequiredReadings).completed
-
 internal fun learningContent(
     target: ReadingTarget,
     practiceProgress: Map<String, Int>,
@@ -1349,52 +1363,9 @@ internal fun learningContent(
 }
 
 private fun ChildLiteracyCharacter.isPracticeComplete(practiceProgress: Map<String, Int>): Boolean =
-    practiceTargets().all { target ->
+    pendingPracticeTargets().all { target ->
         (practiceProgress[target.practiceProgressKey()] ?: 0) >= target.requiredCorrectReadings()
     }
-
-private fun ChildLiteracyCharacter.practiceTargets(): List<ReadingTarget> = buildList {
-    add(ReadingTarget(id, "character", character, audioUrl = characterAudioUrl, audioVersion = characterAudioVersion))
-    words.forEachIndexed { index, example ->
-        example.text.takeIf { it.isNotBlank() }?.let { text ->
-            add(ReadingTarget(id, "word", text, audioUrl = example.audioUrl, audioVersion = example.audioVersion, itemOrder = index, wordText = text))
-        }
-    }
-    sentences.forEachIndexed { index, example ->
-        example.text.takeIf { it.isNotBlank() }?.let { text ->
-            add(ReadingTarget(id, "sentence", text, audioUrl = example.audioUrl, audioVersion = example.audioVersion, itemOrder = index, sentenceText = text))
-        }
-    }
-}
-
-/** 首页当前可见的所有学习项目，用于将云端进度精确映射回本地卡片。 */
-private fun LiteracyCharacterGroup.practiceTargetsForSync(): List<ReadingTarget> = buildList {
-    learningCharacters.forEach { addAll(it.practiceTargets()) }
-    recognizedCharacters.forEach { character ->
-        add(
-            ReadingTarget(
-                literacyCharacterId = character.id,
-                targetType = "character",
-                displayText = character.character,
-                contentSource = ReadingContentSource.RECOGNIZED
-            )
-        )
-        character.words.forEachIndexed { index, example ->
-            example.text.takeIf { it.isNotBlank() }?.let { text ->
-                add(
-                    ReadingTarget(
-                        literacyCharacterId = character.id,
-                        targetType = "word",
-                        displayText = text,
-                        itemOrder = index,
-                        wordText = text,
-                        contentSource = ReadingContentSource.RECOGNIZED
-                    )
-                )
-            }
-        }
-    }
-}
 
 /** 当前卡片中实际会发起腾讯评测的最小朗读单元：一个字、一个词或一个句子。 */
 @Composable
@@ -2859,15 +2830,16 @@ private fun ProfileMetricCard(value: String, modifier: Modifier) {
 }
 
 @Composable
-private fun GenerateLiteracyTasksDialog(
+internal fun GenerateLiteracyTasksDialog(
     onDismiss: () -> Unit,
     onPreview: suspend (String) -> Result<LiteracyTasksPreview>,
-    onSave: suspend (LiteracySaveDestination, String, List<GeneratedLiteracyTask>) -> Result<SavedLiteracyTasks>,
+    onSave: suspend (LiteracySaveDestination, String, List<GeneratedLiteracyTask>, java.time.LocalDate) -> Result<SavedLiteracyTasks>,
     helpedCharacter: String? = null
 ) {
     var characters by remember { mutableStateOf(helpedCharacter.orEmpty()) }
     var preview by remember { mutableStateOf<LiteracyTasksPreview?>(null) }
     var editableTasks by remember { mutableStateOf<List<EditableLiteracyTask>>(emptyList()) }
+    var selectedRecognizedDate by remember(helpedCharacter) { mutableStateOf(chinaTodayDate()) }
     var isWorking by remember { mutableStateOf(false) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     val coroutineScope = rememberCoroutineScope()
@@ -2902,7 +2874,12 @@ private fun GenerateLiteracyTasksDialog(
                 return@launch
             }
             isWorking = true
-            val result = onSave(destination, if (helpedCharacter != null) helpedCharacter else normalizedCharacters, tasks)
+            val result = onSave(
+                destination,
+                if (helpedCharacter != null) helpedCharacter else normalizedCharacters,
+                tasks,
+                selectedRecognizedDate
+            )
             if (result.isSuccess) onDismiss()
             else errorMessage = result.exceptionOrNull()?.message ?: "保存识字任务失败，请稍后重试"
             isWorking = false
@@ -2958,7 +2935,17 @@ private fun GenerateLiteracyTasksDialog(
                 onDelete = { editableTasks = editableTasks.filter { it.character != task.character }; errorMessage = null },
                 canDelete = helpedCharacter == null)
         }
-        item {
+        if (preview != null && hasTasksToSave) {
+            item(key = "recognized-date-selector") {
+                RecognizedDateSelector(
+                    selectedDate = selectedRecognizedDate,
+                    onSelectDate = { selectedRecognizedDate = it },
+                    enabled = !isWorking,
+                    showPendingHint = helpedCharacter == null
+                )
+            }
+        }
+        item(key = "literacy-dialog-actions") {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 errorMessage?.let { Text(it, color = EvaluationErrorRed) }
                 if (preview != null && !hasTasksToSave) Text("暂无可添加的字词句，可重新生成。", color = Ink)
@@ -2982,7 +2969,7 @@ private fun GenerateLiteracyTasksDialog(
     }
 }
 
-private enum class LiteracySaveDestination { PENDING, RECOGNIZED }
+internal enum class LiteracySaveDestination { PENDING, RECOGNIZED }
 
 private data class EditableLiteracyTask(
     val character: String,
@@ -3197,13 +3184,13 @@ private fun HelpedCharactersScreen(
         GenerateLiteracyTasksDialog(
             onDismiss = { selectedGroup = null },
             onPreview = { readingViewModel.previewHelpedCharacter(group.recordIds.first()) },
-            onSave = { _, _, tasks ->
+            onSave = { _, _, tasks, recognizedDate ->
                 val savedResult = if (savedGroupKey == group.key) Result.success(SavedLiteracyTasks(
                     createdCharacters = listOf(character),
                     knownCharacters = emptyList(),
                     skippedExistingCharacters = emptyList(),
                     skippedRecognizedCharacters = emptyList()
-                )) else readingViewModel.saveHelpedCharacter(group.recordIds.first(), character, tasks)
+                )) else readingViewModel.saveHelpedCharacter(group.recordIds.first(), character, tasks, recognizedDate)
                 savedResult.onSuccess { savedGroupKey = group.key }
                     .onFailure { error ->
                         if (error.message?.contains("已在已认识的字中，无需重复添加") == true) {
@@ -3739,7 +3726,7 @@ private fun RecognizedCharacterCard(
         Column(Modifier.padding(12.dp * LocalGardenLayoutScale.current), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GardenCharacterTile(character.character, Modifier.size(64.dp * LocalGardenLayoutScale.current), fontSize = 42.sp * LocalGardenLayoutScale.current)
-                Text("收录于\n${character.recognizedAt?.take(10) ?: "未知日期"}", color = Color(0xFF687D9F), fontSize = 13.sp)
+                Text("收录于\n${formatRecognizedDateInChina(character.recognizedAt)}", color = Color(0xFF687D9F), fontSize = 13.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 Button(onClick = onDetails, enabled = !isArchiving && !isTopping, modifier = Modifier.weight(1f),
