@@ -21,7 +21,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
-import androidx.compose.material.icons.filled.CardGiftcard
 import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.ChildCare
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,7 +64,6 @@ import com.lemonkids.kidtask.feature.pomodoro.PomodoroUiState
 import com.lemonkids.kidtask.feature.profile.ProfileScreen
 import com.lemonkids.kidtask.feature.profile.ProfileViewModel
 import com.lemonkids.kidtask.feature.profile.GrowthRules
-import com.lemonkids.kidtask.feature.reward.RewardScreen
 import com.lemonkids.kidtask.ui.theme.Pink
 import com.lemonkids.kidtask.ui.components.ChildSummary
 import com.lemonkids.kidtask.ui.theme.Canvas
@@ -86,9 +84,10 @@ sealed class KidTaskTab(
 ) {
     data object Home : KidTaskTab("home", "今日任务", Icons.Filled.Checklist)
     data object Calendar : KidTaskTab("calendar", "任务日历", Icons.Filled.CalendarMonth)
-    data object Reward : KidTaskTab("reward", "奖励兑换", Icons.Filled.CardGiftcard)
     data object Profile : KidTaskTab("profile", "我的成长", Icons.Filled.ChildCare)
 }
+
+internal val kidTaskTabs = listOf(KidTaskTab.Home, KidTaskTab.Calendar, KidTaskTab.Profile)
 
 object KidTaskRoutes {
     const val BINDING_CODE = "task_binding_code"
@@ -150,7 +149,7 @@ fun KidTaskNavGraph(
         }
     }
 
-    // 放在任务端根层且位于内容之后，确保会话失效时阻止继续提交任务、奖励等请求。
+    // 放在任务端根层且位于内容之后，确保会话失效时阻止继续提交任务等请求。
     if (uiState.requiresSessionRecovery) {
         TaskSessionRecoveryDialog(
             isRecovering = uiState.isRecoveringSession,
@@ -248,7 +247,7 @@ fun KidTaskMainScreen(
     onPomodoroClick: () -> Unit = {}
 ) {
     val navController = rememberNavController()
-    val tabs = listOf(KidTaskTab.Home, KidTaskTab.Calendar, KidTaskTab.Reward, KidTaskTab.Profile)
+    val tabs = kidTaskTabs
     val authState by authViewModel.uiState.collectAsState()
     val homeViewModel: HomeViewModel = hiltViewModel()
     val homeState by homeViewModel.uiState.collectAsState()
@@ -367,11 +366,6 @@ private fun KidTaskContent(navController: NavHostController, homeViewModel: Home
             HomeScreen(viewModel = homeViewModel, pomodoroState = pomodoroState, onPomodoroClick = onPomodoroClick)
         }
         composable(KidTaskTab.Calendar.route) { CalendarScreen() }
-        composable(KidTaskTab.Reward.route) {
-            RewardScreen(
-                onCalendarClick = { navController.navigate(KidTaskTab.Calendar.route) }
-            )
-        }
         composable(KidTaskTab.Profile.route) {
             val homeState by homeViewModel.uiState.collectAsState()
             ProfileScreen(

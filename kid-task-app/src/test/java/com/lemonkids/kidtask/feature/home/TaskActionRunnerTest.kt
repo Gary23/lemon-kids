@@ -160,6 +160,7 @@ class TaskActionRunnerTest {
         val undo = taskActionFailureMessage(completing = false)
         assertTrue(complete.contains("刷新"))
         assertTrue(undo.contains("撤销"))
+        assertFalse(undo.contains("余额不足"))
         assertFalse(complete.contains("private backend response"))
         assertFalse(undo.contains("private backend response"))
     }

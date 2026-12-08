@@ -265,6 +265,7 @@ private fun GrowthIdentity(profile: KidProfileUiState, level: GrowthLevel?, badg
 @Composable
 private fun GrowthStats(profile: KidProfileUiState, realPoints: Int?, pointsUnavailable: Boolean) {
     val growth = profile.growth
+    val isNegativePoints = (realPoints ?: 0) < 0
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         GrowthStat("累计完成", growth?.completedTasks?.toString() ?: "--", GrowthBlue,
             GrowthInk, Modifier.weight(1f))
@@ -272,10 +273,14 @@ private fun GrowthStats(profile: KidProfileUiState, realPoints: Int?, pointsUnav
             Color(0xFFA93349), Modifier.weight(1f))
         GrowthStat("荣誉勋章", growth?.let { GrowthRules.obtainedStages(it).size.toString() } ?: "--", Color(0xFFE8FFEE),
             GrowthGreen, Modifier.weight(1f))
-        GrowthStat("点亮星星", realPoints?.toString() ?: if (pointsUnavailable) "--" else "…", Color(0xFFFFF4CE),
-            Color(0xFF574500), Modifier.weight(1f))
+        GrowthStat(growthPointsTitle(realPoints), realPoints?.toString() ?: if (pointsUnavailable) "--" else "…",
+            if (isNegativePoints) StrawberrySoft else Color(0xFFFFF4CE),
+            if (isNegativePoints) Strawberry else Color(0xFF574500), Modifier.weight(1f))
     }
 }
+
+internal fun growthPointsTitle(realPoints: Int?): String =
+    if ((realPoints ?: 0) < 0) "当前欠星" else "点亮星星"
 
 @Composable
 private fun GrowthStat(title: String, value: String, color: Color, ink: Color, modifier: Modifier) {

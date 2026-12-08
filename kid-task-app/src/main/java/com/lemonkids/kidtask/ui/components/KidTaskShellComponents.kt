@@ -77,11 +77,31 @@ fun ChildSummary(userName: String, hasUser: Boolean, points: Int?, pointsUnavail
         }
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             SummaryBadge(Icons.Filled.LocalFireDepartment, "连续 $streakDays 天", Strawberry, StrawberrySoft, Modifier.fillMaxWidth())
-            val pointsLabel = points?.let { "$it 积分" } ?: if (pointsUnavailable) "积分暂不可用" else "积分读取中"
-            SummaryBadge(Icons.Filled.Star, pointsLabel, LemonShadow, LemonBorder, Modifier.fillMaxWidth())
+            val pointsBadge = pointsBadgePresentation(points, pointsUnavailable)
+            SummaryBadge(
+                Icons.Filled.Star,
+                pointsBadge.label,
+                if (pointsBadge.isNegative) Strawberry else LemonShadow,
+                if (pointsBadge.isNegative) StrawberrySoft else LemonBorder,
+                Modifier.fillMaxWidth(),
+                textColor = if (pointsBadge.isNegative) Strawberry else SlateInk
+            )
         }
     }
 }
+
+internal data class PointsBadgePresentation(val label: String, val isNegative: Boolean)
+
+internal fun pointsBadgePresentation(points: Int?, pointsUnavailable: Boolean): PointsBadgePresentation =
+    if (points == null) {
+        PointsBadgePresentation(
+            label = if (pointsUnavailable) "积分暂不可用" else "积分读取中",
+            isNegative = false
+        )
+    } else {
+        PointsBadgePresentation(label = "$points 积分", isNegative = points < 0)
+    }
+
 
 fun childNameLabel(userName: String, hasUser: Boolean): String = when {
     !hasUser -> "姓名加载中"
@@ -90,7 +110,8 @@ fun childNameLabel(userName: String, hasUser: Boolean): String = when {
 }
 
 @Composable
-fun SummaryBadge(icon: ImageVector, label: String, tint: Color, background: Color, modifier: Modifier = Modifier) {
+fun SummaryBadge(icon: ImageVector, label: String, tint: Color, background: Color, modifier: Modifier = Modifier,
+                 textColor: Color = SlateInk) {
     Surface(modifier = modifier, shape = CircleShape, color = background) {
         Row(
             modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp),
@@ -99,7 +120,7 @@ fun SummaryBadge(icon: ImageVector, label: String, tint: Color, background: Colo
         ) {
             Icon(icon, contentDescription = null, tint = tint, modifier = Modifier.size(15.dp))
             Spacer(Modifier.size(4.dp))
-            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = SlateInk, maxLines = 1)
+            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = textColor, maxLines = 1)
         }
     }
 }

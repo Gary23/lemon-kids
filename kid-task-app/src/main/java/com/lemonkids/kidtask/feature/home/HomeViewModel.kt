@@ -305,14 +305,6 @@ class HomeViewModel @Inject constructor(
         val task = findTaskById(taskId) ?: return
         if (taskId in _uiState.value.syncingTaskIds) return
         if (completing == (task.status == "DONE" || task.status == "VERIFIED")) return
-        if (!completing && _uiState.value.isPointsLoaded && _uiState.value.points < task.rewardPoints) {
-            _uiState.value = _uiState.value.copy(
-                undoDialogTaskId = null,
-                actionError = "积分已用于兑换，当前余额不足以撤销这项任务"
-            )
-            rewardRepository.requestPointsRefresh()
-            return
-        }
         if (!taskActions.tryStart(taskId)) return
         _uiState.value = _uiState.value.copy(
             confirmDialogTaskId = null,
@@ -541,7 +533,7 @@ internal class TaskActionRunner {
 /** 不向孩子展示数据库响应、请求头或用户标识；先刷新核验，再由用户决定重试。 */
 internal fun taskActionFailureMessage(completing: Boolean): String =
     if (completing) "任务完成结果未能确认，请检查网络或恢复登录后刷新查看，再决定是否重试。"
-    else "任务撤销结果未能确认，请检查网络或恢复登录后刷新查看；若积分已用于兑换，余额不足时无法撤销。"
+    else "任务撤销结果未能确认，请检查网络或恢复登录后刷新查看，再决定是否重试。"
 
 private const val TAG = "HomeViewModel"
 
