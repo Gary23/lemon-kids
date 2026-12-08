@@ -53,6 +53,7 @@ fun ProfileScreen(
     onTaskManageClick: () -> Unit,
     onCategoryManageClick: () -> Unit,
     onRewardManageClick: () -> Unit,
+    onStarManageClick: () -> Unit = {},
     onBadgeProgressClick: () -> Unit,
     onParameterSettingsClick: () -> Unit = {},
     onRecycleBinClick: () -> Unit,
@@ -226,6 +227,24 @@ fun ProfileScreen(
                     Column {
                         Text("奖励管理", fontWeight = FontWeight.Bold)
                         Text("管理奖励商品", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Text(">", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
+            Spacer(Modifier.height(12.dp))
+
+            Card(
+                modifier = Modifier.fillMaxWidth().clickable { onStarManageClick() }
+            ) {
+                Row(
+                    Modifier.fillMaxWidth().padding(16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("星星管理", fontWeight = FontWeight.Bold)
+                        Text("给孩子加减星星 · 查看流水", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Text(">", color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

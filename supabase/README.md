@@ -64,6 +64,8 @@
 | `sql/20261204_literacy_group_size_setting.sql` | 新建按孩子的每日每组字数配置表（默认 6、范围 1～99、严格次日生效）与读写 RPC；放宽当天快照 `position` 至 `0..98`，并让 `get_or_create_today_literacy_tasks` 按当日生效字数选字 | 已执行 `20260907_literacy_daily_task_snapshot.sql`；已在目标环境执行并通过验证脚本 |
 | `sql/20261206_recognized_character_custom_date.sql` | 为 `complete_literacy_character_with_phonetic_assets`、`create_recognized_literacy_tasks_with_phonetic_assets`、`complete_pending_literacy_content_from_help` 增加可选 `p_recognized_at`（`default null`），支持指定已认识收录日期并对齐历史根任务 `learned_at`（先删旧签名防 PostgREST 重载歧义，仅限 `service_role`） | 已执行 `20260823_literacy_phonetic_asset_lifecycle_atomic.sql`、`20260827_smart_add_recognized_literacy_tasks.sql`、`20261009_helped_character_recognized_content.sql`；先于新版 `evaluate-reading` 部署执行 |
 | `sql/20261206_recognized_character_custom_date_verify.sql` | 核验上述 3 个 RPC 仅存在 1 个唯一签名、均含 `p_recognized_at` 且仅授予 `service_role` 执行权限 | 已执行 `20261206_recognized_character_custom_date.sql` |
+| `sql/20261208_parent_star_management.sql` | 新增同家庭家长手动加/扣星 RPC `adjust_child_points(uuid, integer, text)`（`±1..99`、原因 `<= 100` 字、允许负余额）；升级 `get_monthly_task_points` 纳入 `manual` 并允许同家庭家长读取；升级 `undo_task_completion` 移除余额不足拦截允许扣至负数 | 已部署奖励与任务基线（`users`、`point_records`、`tasks`、`redeem_reward`）；先于新版家长端「星星管理」部署 |
+| `sql/20261208_parent_star_management_verify.sql` | 单事务内验证家长加/扣星至负数、边界输入拦截、RLS/触发器保护、跨家庭/孩子/匿名拒绝、`growth_snapshot().total_exp` 不受 `manual` 影响、负余额禁止 `redeem_reward` 与允许 `undo_task_completion`，末尾 `ROLLBACK` | 已执行 `20261208_parent_star_management.sql` 且库中存在同家庭家长与孩子账号 |
 
 ## AI 必须遵守的规则
 
@@ -94,6 +96,7 @@
 - 家庭自定义音乐按顺序审查并执行 `20260914_alarm_background_music_storage.sql`、`20260914_alarm_family_background_music.sql`、`20260915_alarm_family_background_music_storage_rls_fix.sql` 与 `20260915_alarm_family_background_music_storage_read_rls_fix.sql`。家长端上传 MP3/OGG 到私有 `alarm-family-background-music` 的 `custom/{family_id}/{music_id}/v1/background.{ogg|mp3}`；仅本人家庭家长可写，本家庭已绑定 Pad 可读。不得向客户端配置 service-role 或对象删除策略。
 - 认字每日每组字数迁移 `sql/20261204_literacy_group_size_setting.sql` 已在目标 Supabase 执行；验证脚本 `20261204_literacy_group_size_setting_verify.sql` 全部通过（默认 6、次日晋升、同日覆盖、改回取消、越界拦截、孩子只读、匿名拒绝、`position` 0..98、动态 8 字、无配置回退 6），真实配置确认当天仍 6 字、`2026-12-05` 起生效 8 字。认字端读取同一配置的逻辑在认字端流程单独交付。
 - 已认识字自定义收录日期迁移 `sql/20261206_recognized_character_custom_date.sql` 及其核验脚本 `sql/20261206_recognized_character_custom_date_verify.sql` 已在目标环境部署，配合新版 `evaluate-reading` 与认字端完成 Pad 真机人工验收。先 drop 旧签名再重建带 `p_recognized_at timestamptz default null` 的唯一签名，历史日期直接收录已认识时根任务 `learned_at` 同步落到所选日期，避免误触当天待认识快照重建。
+- 家长端星星管理迁移 `sql/20261208_parent_star_management.sql` 与验证脚本 `sql/20261208_parent_star_management_verify.sql` 已在线上 Supabase 执行并核验通过（测试写入全部回滚）。家长仅可通过受控 `adjust_child_points` RPC 增减孩子星星（单次 `±1..99`、原因 `<= 100` 字），允许余额扣至负数；`get_monthly_task_points` 统计当月（`Asia/Shanghai`）`task_complete` 与 `manual` 净累计且对同家庭家长开放只读；`undo_task_completion` 允许扣至负数；`redeem_reward` 仍拦截负余额兑换，`growth_snapshot().total_exp` 不受 `manual` 流水影响。
 - 已执行初版求助表脚本的环境，先执行 `sql/20260801_literacy_help_content.sql`，再依次执行两个 `20260802` 认字迁移、`sql/20260804_literacy_learning_items.sql`、`sql/20260804_recognized_characters.sql`、`sql/20260805_literacy_help_request_sources.sql`、`sql/20260806_literacy_help_request_clicked_character.sql` 和 `sql/20260806_literacy_tts_assets.sql`；完成后不要再执行旧评测或旧建表脚本。
 
 ## 后续迁移规范

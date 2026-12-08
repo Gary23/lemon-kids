@@ -1,11 +1,15 @@
 package com.lemonkids.shared.repository.impl
 
 import android.util.Log
+import com.lemonkids.shared.model.ChildPointsSummary
+import com.lemonkids.shared.model.PointAdjustmentResult
+import com.lemonkids.shared.model.PointAdjustmentRules
 import com.lemonkids.shared.model.PointRecord
 import com.lemonkids.shared.model.Reward
 import com.lemonkids.shared.model.RewardRedemption
 import com.lemonkids.shared.model.RewardSnapshot
 import com.lemonkids.shared.model.User
+import com.lemonkids.shared.model.UserRole
 import com.lemonkids.shared.repository.RewardRepository
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
@@ -13,6 +17,7 @@ import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import io.github.jan.supabase.postgrest.rpc
 import io.github.jan.supabase.storage.Storage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
@@ -21,6 +26,10 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import javax.inject.Inject
 import javax.inject.Singleton
 import java.util.UUID
@@ -214,6 +223,80 @@ class SupabaseRewardRepository @Inject constructor(
         }.onFailure { Log.e("RewardRepository", "读取奖励快照失败，阶段：$stage", it) }
     }
 
+    override suspend fun getChildPointsSummary(childId: String): Result<ChildPointsSummary> {
+        if (childId.isBlank()) return Result.failure(IllegalArgumentException("孩子信息不能为空"))
+        var stage = "读取孩子余额"
+        return try {
+            val user = postgrest.from("users").select {
+                filter { eq("uid", childId) }
+            }.decodeSingle<User>()
+            require(user.uid == childId && user.role == UserRole.CHILD) { "未找到对应的孩子账号" }
+
+            stage = "读取本月累计星星"
+            val monthlyPoints: Int = postgrest.rpc(
+                function = "get_monthly_task_points",
+                parameters = buildJsonObject { put("p_child_id", childId) }
+            ).decodeAs()
+
+            stage = "读取最近星星流水"
+            val records = postgrest.from("point_records").select {
+                filter { eq("child_id", childId) }
+                order("timestamp", Order.DESCENDING)
+                order("id", Order.DESCENDING)
+                limit(POINT_RECORD_LIMIT)
+            }.decodeList<PointRecord>()
+
+            Result.success(
+                ChildPointsSummary(
+                    childId = childId,
+                    balance = user.totalPoints,
+                    monthlyPoints = monthlyPoints,
+                    records = records
+                )
+            )
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e("RewardRepository", "读取星星汇总失败，阶段：$stage", error)
+            Result.failure(error)
+        }
+    }
+
+    override suspend fun adjustChildPoints(
+        childId: String,
+        amount: Int,
+        reason: String?
+    ): Result<PointAdjustmentResult> {
+        if (childId.isBlank()) {
+            return Result.failure(IllegalArgumentException("孩子信息不能为空"))
+        }
+        if (!PointAdjustmentRules.isValidSignedAmount(amount)) {
+            return Result.failure(IllegalArgumentException("单次调整星星数量须在 1～99 之间"))
+        }
+        if (!PointAdjustmentRules.isValidReason(reason)) {
+            return Result.failure(IllegalArgumentException("调整原因不能超过 100 字"))
+        }
+        val normalizedReason = PointAdjustmentRules.normalizeReason(reason)
+        val params = buildJsonObject {
+            put("p_child_id", childId)
+            put("p_amount", amount)
+            put("p_reason", normalizedReason?.let(::JsonPrimitive) ?: JsonNull)
+        }
+        return try {
+            val result = postgrest.rpc("adjust_child_points", params)
+                .decodeList<PointAdjustmentResult>()
+                .firstOrNull()
+                ?: throw IllegalStateException("服务端未返回星星调整结果")
+            requestPointsRefresh()
+            Result.success(result)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e("RewardRepository", "调整孩子星星失败", error)
+            Result.failure(error)
+        }
+    }
+
     override suspend fun redeemReward(rewardId: String, childId: String, requestId: String): Result<Unit> =
         runCatching {
             postgrest.rpc(
@@ -272,5 +355,6 @@ class SupabaseRewardRepository @Inject constructor(
     companion object {
         private const val IMAGE_BUCKET = "reward-images"
         private const val MAX_IMAGE_BYTES = 5 * 1024 * 1024
+        private const val POINT_RECORD_LIMIT = 50L
     }
 }

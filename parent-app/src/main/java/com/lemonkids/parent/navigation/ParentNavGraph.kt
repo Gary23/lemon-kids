@@ -50,6 +50,7 @@ import com.lemonkids.parent.feature.profile.FamilyManageScreen
 import com.lemonkids.parent.feature.profile.ParameterSettingsScreen
 import com.lemonkids.parent.feature.profile.RecycleBinScreen
 import com.lemonkids.parent.feature.profile.RewardManageScreen
+import com.lemonkids.parent.feature.profile.StarManageScreen
 import com.lemonkids.parent.feature.profile.TaskTemplateManageScreen
 import com.lemonkids.parent.feature.profile.ProfileScreen as ParentProfileScreen
 import com.lemonkids.parent.feature.tasks.TaskEditScreen
@@ -192,6 +193,8 @@ private fun ParentMainScreen(onLocalServerSettingsClick: () -> Unit) {
                     navController.navigate("category_manage")
                 }, onRewardManageClick = {
                     navController.navigate("reward_manage")
+                }, onStarManageClick = {
+                    navController.navigate("star_manage")
                 }, onBadgeProgressClick = {
                     navController.navigate("badge_progress")
                 }, onParameterSettingsClick = {
@@ -212,6 +215,9 @@ private fun ParentMainScreen(onLocalServerSettingsClick: () -> Unit) {
             }
             composable("reward_manage") {
                 RewardManageScreen(onBack = { navController.popBackStack() })
+            }
+            composable("star_manage") {
+                StarManageScreen(onBack = { navController.popBackStack() })
             }
             composable("task_template_manage") {
                 TaskTemplateManageScreen(onBack = { navController.popBackStack() })

@@ -1,5 +1,7 @@
 package com.lemonkids.shared.repository
 
+import com.lemonkids.shared.model.ChildPointsSummary
+import com.lemonkids.shared.model.PointAdjustmentResult
 import com.lemonkids.shared.model.PointRecord
 import com.lemonkids.shared.model.Reward
 import com.lemonkids.shared.model.RewardSnapshot
@@ -16,6 +18,8 @@ interface RewardRepository {
     suspend fun setRewardActive(rewardId: String, familyId: String, active: Boolean): Result<Unit>
     suspend fun deleteReward(rewardId: String): Result<Unit>
     suspend fun getRewardSnapshot(familyId: String, childId: String): Result<RewardSnapshot>
+    suspend fun getChildPointsSummary(childId: String): Result<ChildPointsSummary>
+    suspend fun adjustChildPoints(childId: String, amount: Int, reason: String?): Result<PointAdjustmentResult>
     suspend fun redeemReward(rewardId: String, childId: String, requestId: String): Result<Unit>
     suspend fun cancelRewardRedemption(redemptionId: String, childId: String): Result<Unit>
     suspend fun useRewardRedemption(redemptionId: String, childId: String): Result<Unit>
