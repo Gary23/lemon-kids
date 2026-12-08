@@ -65,14 +65,19 @@ class AuthViewModel @Inject constructor(
 
     private val bindingCodePreferences by lazy {
         context.getSharedPreferences(
-            if (isLiteracyApp) LITERACY_BINDING_PREFERENCES else ChildBindingStore.TASK_PREFERENCES,
+            when {
+                isLiteracyApp -> LITERACY_BINDING_PREFERENCES
+                isRewardApp -> ChildBindingStore.REWARD_PREFERENCES
+                else -> ChildBindingStore.TASK_PREFERENCES
+            },
             Context.MODE_PRIVATE
         )
     }
     private val isLiteracyApp get() = context.packageName == LITERACY_APP_PACKAGE
     private val isTaskApp get() = ChildBindingStore.isTaskApplication(context.packageName)
-    /** 认字、任务端均以 task 码换取儿童会话，监控端不适用此恢复方式。 */
-    private val supportsBindingCodeRecovery get() = isLiteracyApp || isTaskApp
+    private val isRewardApp get() = ChildBindingStore.isRewardApplication(context.packageName)
+    /** 认字、任务、奖励端均以 task 码换取儿童会话，监控端不适用此恢复方式。 */
+    private val supportsBindingCodeRecovery get() = isLiteracyApp || isTaskApp || isRewardApp
 
     init {
         viewModelScope.launch {
@@ -108,9 +113,9 @@ class AuthViewModel @Inject constructor(
                 onFailure = { error ->
                     // 认字、任务端已保存本地绑定码时，刷新失败不再无限停留在启动加载页。
                     // 根层恢复弹层会让孩子/家长明确选择重试或静默重新登录。
-                    if (isTaskApp && error is CancellationException) throw error
+                    if ((isTaskApp || isRewardApp) && error is CancellationException) throw error
                     if (supportsBindingCodeRecovery && (authRepository.hasAuthSession ||
-                            (isTaskApp && taskRecoveryMustRemainVisible(sessionRecoveryCoordinator.required.value, error)))) {
+                            ((isTaskApp || isRewardApp) && taskRecoveryMustRemainVisible(sessionRecoveryCoordinator.required.value, error)))) {
                         firstCheckDone = true
                         _uiState.value = _uiState.value.copy(
                             isFirstCheckComplete = false,

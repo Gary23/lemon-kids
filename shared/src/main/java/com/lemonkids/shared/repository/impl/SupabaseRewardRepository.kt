@@ -1,6 +1,7 @@
 package com.lemonkids.shared.repository.impl
 
 import android.util.Log
+import com.lemonkids.shared.auth.RewardSessionGuard
 import com.lemonkids.shared.model.ChildPointsSummary
 import com.lemonkids.shared.model.PointAdjustmentResult
 import com.lemonkids.shared.model.PointAdjustmentRules
@@ -64,7 +65,8 @@ private data class UnavailableRewardId(@SerialName("reward_id") val rewardId: St
 
 @Singleton
 class SupabaseRewardRepository @Inject constructor(
-    private val supabase: SupabaseClient
+    private val supabase: SupabaseClient,
+    private val rewardSessionGuard: RewardSessionGuard
 ) : RewardRepository {
 
     private val postgrest get() = supabase.pluginManager.getPlugin(Postgrest)
@@ -173,54 +175,62 @@ class SupabaseRewardRepository @Inject constructor(
 
     override suspend fun getRewardSnapshot(familyId: String, childId: String): Result<RewardSnapshot> {
         var stage = "校验家庭与孩子"
-        return runCatching {
+        return try {
             require(familyId.isNotBlank() && childId.isNotBlank()) { "家庭或孩子信息不能为空" }
-            stage = "读取孩子信息"
-            val user = postgrest.from("users").select {
-                filter { eq("uid", childId) }
-            }.decodeSingle<User>()
-            require(user.uid == childId && user.familyId == familyId) { "当前孩子不属于该家庭" }
-            stage = "读取家庭奖励"
-            val rewards = postgrest.from("rewards").select {
-                filter { eq("family_id", familyId); eq("is_active", true) }
-                order("created_at", Order.DESCENDING)
-            }.decodeList<Reward>()
-            val redemptions = mutableListOf<RewardRedemption>()
-            var offset = 0L
-            stage = "读取兑换记录"
-            do {
-                val page = postgrest.from("reward_redemptions").select {
-                    filter { eq("child_id", childId) }
-                    order("redeemed_at", Order.DESCENDING)
-                    order("id", Order.DESCENDING)
-                    range(offset, offset + 999)
-                }.decodeList<RewardRedemption>()
-                redemptions += page
-                offset += page.size
-            } while (page.size == 1000)
-            stage = "读取一次性奖励名额"
-            val unavailable = postgrest.rpc(
-                "get_unavailable_one_time_rewards", mapOf("p_family_id" to familyId)
-            ).decodeList<UnavailableRewardId>().map { it.rewardId }.toSet()
-            stage = "读取本月任务收益"
-            val monthlyEarned: Int = postgrest.rpc(
-                "get_monthly_task_points", mapOf("p_child_id" to childId)
-            ).decodeAs()
-            val legacy = mutableListOf<PointRecord>()
-            offset = 0L
-            stage = "读取旧版兑换流水"
-            do {
-                val page = postgrest.from("point_records").select {
-                    filter { eq("child_id", childId); eq("type", "reward_redeem"); filter("related_redemption_id", FilterOperator.IS, "null") }
-                    order("timestamp", Order.DESCENDING)
-                    order("id", Order.DESCENDING)
-                    range(offset, offset + 999)
-                }.decodeList<PointRecord>()
-                legacy += page
-                offset += page.size
-            } while (page.size == 1000)
-            RewardSnapshot(rewards, redemptions, unavailable, legacy, user.totalPoints, monthlyEarned)
-        }.onFailure { Log.e("RewardRepository", "读取奖励快照失败，阶段：$stage", it) }
+            val snapshot = rewardSessionGuard.execute(childId) {
+                stage = "读取孩子信息"
+                val user = postgrest.from("users").select {
+                    filter { eq("uid", childId) }
+                }.decodeSingle<User>()
+                require(user.uid == childId && user.familyId == familyId) { "当前孩子不属于该家庭" }
+                stage = "读取家庭奖励"
+                val rewards = postgrest.from("rewards").select {
+                    filter { eq("family_id", familyId); eq("is_active", true) }
+                    order("created_at", Order.DESCENDING)
+                }.decodeList<Reward>()
+                val redemptions = mutableListOf<RewardRedemption>()
+                var offset = 0L
+                stage = "读取兑换记录"
+                do {
+                    val page = postgrest.from("reward_redemptions").select {
+                        filter { eq("child_id", childId) }
+                        order("redeemed_at", Order.DESCENDING)
+                        order("id", Order.DESCENDING)
+                        range(offset, offset + 999)
+                    }.decodeList<RewardRedemption>()
+                    redemptions += page
+                    offset += page.size
+                } while (page.size == 1000)
+                stage = "读取一次性奖励名额"
+                val unavailable = postgrest.rpc(
+                    "get_unavailable_one_time_rewards", mapOf("p_family_id" to familyId)
+                ).decodeList<UnavailableRewardId>().map { it.rewardId }.toSet()
+                stage = "读取本月任务收益"
+                val monthlyEarned: Int = postgrest.rpc(
+                    "get_monthly_task_points", mapOf("p_child_id" to childId)
+                ).decodeAs()
+                val legacy = mutableListOf<PointRecord>()
+                offset = 0L
+                stage = "读取旧版兑换流水"
+                do {
+                    val page = postgrest.from("point_records").select {
+                        filter { eq("child_id", childId); eq("type", "reward_redeem"); filter("related_redemption_id", FilterOperator.IS, "null") }
+                        order("timestamp", Order.DESCENDING)
+                        order("id", Order.DESCENDING)
+                        range(offset, offset + 999)
+                    }.decodeList<PointRecord>()
+                    legacy += page
+                    offset += page.size
+                } while (page.size == 1000)
+                RewardSnapshot(rewards, redemptions, unavailable, legacy, user.totalPoints, monthlyEarned)
+            }
+            Result.success(snapshot)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e("RewardRepository", "读取奖励快照失败，阶段：$stage", error)
+            Result.failure(error)
+        }
     }
 
     override suspend fun getChildPointsSummary(childId: String): Result<ChildPointsSummary> {
@@ -298,7 +308,7 @@ class SupabaseRewardRepository @Inject constructor(
     }
 
     override suspend fun redeemReward(rewardId: String, childId: String, requestId: String): Result<Unit> =
-        runCatching {
+        guardChildAction(childId) {
             postgrest.rpc(
                 function = "redeem_reward",
                 parameters = mapOf(
@@ -310,15 +320,27 @@ class SupabaseRewardRepository @Inject constructor(
             requestPointsRefresh()
         }
 
-    override suspend fun cancelRewardRedemption(redemptionId: String, childId: String): Result<Unit> = runCatching {
-        postgrest.rpc("cancel_reward_redemption", mapOf("p_redemption_id" to redemptionId, "p_child_id" to childId))
-        requestPointsRefresh()
-    }
+    override suspend fun cancelRewardRedemption(redemptionId: String, childId: String): Result<Unit> =
+        guardChildAction(childId) {
+            postgrest.rpc("cancel_reward_redemption", mapOf("p_redemption_id" to redemptionId, "p_child_id" to childId))
+            requestPointsRefresh()
+        }
 
-    override suspend fun useRewardRedemption(redemptionId: String, childId: String): Result<Unit> = runCatching {
-        postgrest.rpc("use_reward_redemption", mapOf("p_redemption_id" to redemptionId, "p_child_id" to childId))
-        requestPointsRefresh()
-    }
+    override suspend fun useRewardRedemption(redemptionId: String, childId: String): Result<Unit> =
+        guardChildAction(childId) {
+            postgrest.rpc("use_reward_redemption", mapOf("p_redemption_id" to redemptionId, "p_child_id" to childId))
+            requestPointsRefresh()
+        }
+
+    private suspend inline fun guardChildAction(childId: String, crossinline block: suspend () -> Unit): Result<Unit> =
+        try {
+            rewardSessionGuard.execute(childId) { block() }
+            Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
 
     override fun requestPointsRefresh() { pointsRefreshEvents.tryEmit(Unit) }
 

@@ -24,6 +24,7 @@ dependencyResolutionManagement {
 rootProject.name = "LemonKids"
 include(":shared")
 include(":kid-task-app")
+include(":kid-reward-app")
 include(":kid-literacy-app")
 include(":kid-monitor-app")
 include(":parent-app")

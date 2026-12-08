@@ -1,0 +1,47 @@
+# `:kid-reward-app`：星星银行（独立孩子奖励端）
+
+## 当前职责
+
+独立的儿童端奖励兑换应用「星星银行」（包名 `com.lemonkids.kidreward`），锁定横屏平板布局，复用儿童 `task` 绑定码登录，完整承接真实星星余额、本月累计净值、大/小心愿展示、幂等兑换、使用与取消退星能力。模块依赖 `:shared`，不在应用层复制底层 Supabase 访问实现。
+
+## AI 定位入口
+
+| 目标 | 入口文件 |
+| --- | --- |
+| 应用与 Hilt | `StarBankApp.kt`、`MainActivity.kt`、`di/StarBankModule.kt` |
+| 顶层路由与会话恢复弹层 | `navigation/StarBankNavGraph.kt` |
+| 奖励兑换页面与状态管理 | `feature/reward/RewardScreen.kt`、`RewardViewModel.kt` |
+| 展示与资格/负数规则 | `feature/reward/RewardDisplay.kt`、`RewardEligibility.kt`、`RewardDisplayFormat.kt` |
+| `.local` 本地服务地址切换 | `feature/local/LocalServerScreen.kt`、`LocalRestartActivity.kt`、`LocalServerAddress.kt`、`LocalEnvironmentSwitch.kt` |
+| 主题与组件 | `ui/theme/StarBankTheme.kt`、`ui/components/StatusBadge.kt` |
+
+## 关键规则与数据边界
+
+- **横屏与权限**：`MainActivity` 与 `:local_restart` 进程 `LocalRestartActivity` 均锁定 `screenOrientation="landscape"`；清单仅声明 `INTERNET` 权限（不携带任务端录音、通知、闹钟、番茄钟前台服务或桌面小部件）。
+- **认证与绑定码**：
+  - 复用 `type = "task"` 儿童绑定码协议（与「柠檬任务」共用同一 6 位绑定码，关联同一孩子账号）；
+  - `:shared` 的 `ChildBindingStore` 与 `AuthViewModel` 使用独立偏好 `reward_binding` 精确识别 `com.lemonkids.kidreward` 与 `com.lemonkids.kidreward.local`，支持会话失效时以本机绑定码静默恢复；点击头栏「切换账号」二次确认后调用 `signOut()` 清除本机绑定码并返回 `reward_binding_code`。
+- **奖励展示与业务规则**：
+  - 头栏展示孩子昵称、可用零花星、本月累计星星（副标签「任务与家长调整」，依赖 `../supabase/sql/20261208_parent_star_management.sql` 纳入任务与家长调星净值）、「刷新奖励」、「切换账号」及 `.local` 模式下的本地地址修改入口；
+  - 大心愿移除原任务端「查看任务日历」入口，在本人存在有效兑换或家庭一次性名额占用时隐藏；小心愿自适应 1～3 列展示；
+  - 兑换使用幂等 `requestId`，提交中禁止并发操作；待使用记录支持「使用」或「取消兑换」退星；旧版兑换仅只读展示。
+- **负数星星边界**：
+  - 可用零花星与本月累计支持展示正数、0 与负数，均完整保留 `" 颗 ⭐"` 单位，负值以警示色呈现；
+  - 可用余额 `< 0` 时副标签显示 `"当前欠星 · 暂不可兑换"` 且禁止兑换任何奖励；
+  - 大心愿进度条维持 `0%`，进度分子通过 `bigWishProgressNumerator` 钳制在 `0..cost`（显示 `0 / cost 颗`），状态行按真实差值显示 `"还差 cost - balance 颗星星"`。
+- **锁屏解锁与会话恢复**：
+  - `:shared` 的 `RewardSessionGuard`（精确按 `com.lemonkids.kidreward` 与 `.local` 启用）保护 `getRewardSnapshot`、`redeemReward`、`cancelRewardRedemption`、`useRewardRedemption`，请求前等待会话就绪并在明确 JWT 拒绝时刷新重试一次；
+  - `ON_RESUME` 调用 `RewardViewModel.refreshOnResume()`，对非会话不可用的唤醒瞬断按 `600ms`、`1200ms` 自动退避重试最多 2 次；若触发 `TaskSessionUnavailableException`，交由根层不可关闭的 `SessionRecoveryDialog` 恢复并在恢复后自动刷新快照；
+  - 最终读取失败时展示明确中文错误与「重试」入口，绝不伪装为空奖励或 0 颗星。
+
+## 本地调试包与验证命令
+
+- `-PlocalSupabase=true` 构建 `debug` 时自动启用 `applicationIdSuffix = ".local"`、`versionNameSuffix = "-local"`，应用名为「星星银行·本地」，启动进入 `LocalServerScreen`（校验私有局域网/`127.0.0.1` + 端口及 `/auth/v1/health`）；变更地址时经 `:local_restart` 进程先清理本地 session、清除 `reward_binding` 并保存新地址后重启进入。
+
+```bash
+# 单元测试与标准 Debug 构建
+GRADLE_USER_HOME="$PWD/.gradle-system" ./gradlew :shared:testDebugUnitTest :kid-reward-app:testDebugUnitTest :kid-reward-app:assembleDebug
+
+# 本地调试包构建
+GRADLE_USER_HOME="$PWD/.gradle-system" ./gradlew -PlocalSupabase=true :kid-reward-app:assembleDebug
+```

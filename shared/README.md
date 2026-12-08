@@ -1,6 +1,6 @@
 # `:shared`：跨端领域与基础设施
 
-> 供 AI 修改所有 Android 业务前阅读。此模块是 `parent-app`、`kid-task-app`、`kid-monitor-app`、`kid-literacy-app` 的共同依赖。
+> 供 AI 修改所有 Android 业务前阅读。此模块是 `parent-app`、`kid-task-app`、`kid-reward-app`、`kid-monitor-app`、`kid-literacy-app` 的共同依赖。
 
 ## 职责与入口
 
@@ -17,8 +17,8 @@
 2. 任务完成与奖励兑换分别通过 `complete_task`、`redeem_reward` RPC 保持积分事务性；不要在 UI 层直接增减积分。
 3. 绑定码只有 `task` 与 `monitor` 两种类型。任务码可复用；监控码涉及设备占用与强制重绑，具体协议在 `AuthRepository.exchangeBindingCode`。
 4. Repository 的 `Flow` 观察接口可能包含轮询/Realtime 细节；不要把其生命周期迁到 Composable 中。
-5. Supabase 认证会话保存在各应用私有数据中；认字端和任务端还会分别保存已验证的 `task` 绑定码以静默恢复会话。刷新凭证失败或业务请求发现 token 缺失时，由单例 `auth/SessionRecoveryCoordinator` 通知对应应用根层阻断业务并执行刷新或绑定码恢复；恢复成功后必须调用 `markRecovered()` 解除阻断。清除应用数据或主动退出才应要求重新绑定。
-   任务端另由 `auth/TaskSessionGuard.kt` 在任务查询、完成/撤销及番茄读写前检查会话，精确识别线上/本地任务包，不改变其他应用的请求行为。应用主动刷新互斥去重，SDK 自动刷新仍独立运行；仅明确 JWT 认证拒绝允许恢复后最多重试一次，未知响应/超时/业务权限失败不重放写操作，取消必须向上传播。会话恢复失败接入上述根层弹层，启动刷新清空 session 时也不可丢失恢复入口。
+5. Supabase 认证会话保存在各应用私有数据中；认字端、任务端和奖励端（「星星银行」）还会分别保存已验证的 `task` 绑定码以静默恢复会话（奖励端使用独立 `reward_binding` 偏好）。刷新凭证失败或业务请求发现 token 缺失时，由单例 `auth/SessionRecoveryCoordinator` 通知对应应用根层阻断业务并执行刷新或绑定码恢复；恢复成功后必须调用 `markRecovered()` 解除阻断。清除应用数据或主动退出才应要求重新绑定。
+   任务端另由 `auth/TaskSessionGuard.kt` 在任务查询、完成/撤销及番茄读写前检查会话，精确识别线上/本地任务包（`com.lemonkids.kidtask`、`com.lemonkids.kidtask.local`）；奖励端则由独立 `auth/RewardSessionGuard.kt` 精确识别线上/本地奖励包（`com.lemonkids.kidreward`、`com.lemonkids.kidreward.local`）保护 `SupabaseRewardRepository` 的 `getRewardSnapshot`、`redeemReward`、`cancelRewardRedemption`、`useRewardRedemption`，两者共用底层 `TaskSessionRequests` 逻辑且彼此隔离、不改变其他应用的请求行为。应用主动刷新互斥去重，SDK 自动刷新仍独立运行；仅明确 JWT 认证拒绝允许恢复后最多重试一次，未知响应/超时/业务权限失败不重放写操作，取消必须向上传播。会话恢复失败接入上述根层弹层，启动刷新清空 session 时任务端与奖励端均不可丢失恢复入口（`taskRecoveryMustRemainVisible`）。
 6. 更新任务时，`SupabaseTaskRepository` 必须使用显式 `JsonObject` 载荷；不要以含 `List<Int>` 的 `Map<String, Any?>` 提交，Kotlinx Serialization 无法序列化 `Any`。重复系列同步未来任务时不得覆盖各实例自己的 `due_date`。
 7. 奖励目录由家长维护，`RewardRepository.getAllRewards` 包含停用项，孩子端观察接口只返回启用项。`is_active` 表示家长启停；一次性奖励是否仍可兑换须由兑换记录和服务端事务判断。孩子端通过奖励快照读取真实余额、月收益与本人兑换记录，并通过 `redeem_reward`、`use_reward_redemption`、`cancel_reward_redemption` RPC 执行兑换、使用和退款。家长端目录迁移见 `../supabase/sql/20260930_parent_reward_catalog.sql`；孩子端事务迁移见 `../supabase/sql/20260930_kid_real_rewards.sql`。
 8. `Reward.imagePath` 是可空的家庭私有对象路径，不是公开 URL。`RewardRepository` 创建/更新奖励时写入该路径，图片上传、删除和十分钟签名读取由仓库处理；对象路径须属于奖励家庭。家长端先上传新对象再保存奖励，失败时清理新对象；图片替换或移除成功后清理旧对象。旧奖励可保持空路径；`cover_key` 仍作为旧客户端兼容字段，新版家长端不提供选择，新建写入 `gift`，编辑保留原值。依赖 `../supabase/sql/20261004_reward_images.sql` 的 `rewards.image_path` 与私有 `reward-images` bucket；权限由数据库及 Storage RLS 最终执行。
@@ -33,7 +33,7 @@
 
 `SupabaseModule.kt` 与 `SupabaseAuthRepository.kt` 当前包含项目 URL 和 anon key。它们不是 service-role 密钥，但新代码不得提交任何管理员密钥、账号或个人环境配置。若改为注入式配置，必须同时覆盖所有 Android 应用的构建配置。
 
-本地调试环境由 `di/SupabaseEnvironment.kt` 和构建参数 `-PlocalSupabase=true` 决定：仅该开关下的 `debug` 包使用本地地址，启动时优先读取应用内保存的地址，其次 `local.properties` 与同名 Gradle 参数/环境变量；`assembleDebug`、`assembleRelease` 仍指向线上。包名识别集中在 `auth/ChildBindingStore.kt`，必须同时覆盖线上与本地任务包（`com.lemonkids.kidtask`、`com.lemonkids.kidtask.local`），并让会话、绑定码缓存按完整包名精确匹配；切换环境要清理旧会话与绑定缓存，不得静默沿用旧绑定码。
+本地调试环境由 `di/SupabaseEnvironment.kt` 和构建参数 `-PlocalSupabase=true` 决定：仅该开关下的 `debug` 包使用本地地址，启动时优先读取应用内保存的地址，其次 `local.properties` 与同名 Gradle 参数/环境变量；`assembleDebug`、`assembleRelease` 仍指向线上。包名识别集中在 `auth/ChildBindingStore.kt`，分别精确匹配线上与本地任务包（`com.lemonkids.kidtask`、`com.lemonkids.kidtask.local`）以及奖励包（`com.lemonkids.kidreward`、`com.lemonkids.kidreward.local`，对应 `clearRewardBinding`、`clearLocalRewardSession`），并让会话、绑定码缓存按完整包名精确匹配；切换环境要清理旧会话与绑定缓存，不得静默沿用旧绑定码。
 
 ## 验证
 

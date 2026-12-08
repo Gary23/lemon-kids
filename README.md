@@ -8,6 +8,7 @@
 | --- | --- | --- |
 | `parent-app/` | `:parent-app`，家长端 | [模块说明](parent-app/README.md) |
 | `kid-task-app/` | `:kid-task-app`，孩子任务端 | [模块说明](kid-task-app/README.md) |
+| `kid-reward-app/` | `:kid-reward-app`，独立奖励兑换端「星星银行」 | [模块说明](kid-reward-app/README.md) |
 | `kid-monitor-app/` | `:kid-monitor-app`，孩子设备监控端 | [模块说明](kid-monitor-app/README.md) |
 | `kid-literacy-app/` | `:kid-literacy-app`，独立识字原型 | [模块说明](kid-literacy-app/README.md) |
 | `shared/` | `:shared`，领域模型、仓库、DI 与共享认证 UI | [模块说明](shared/README.md) |

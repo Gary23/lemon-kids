@@ -23,8 +23,22 @@ class TaskSessionGuard @Inject constructor(
     coordinator: SessionRecoveryCoordinator
 ) {
     val enabled = ChildBindingStore.isTaskApplication(context.packageName)
-    private val auth = supabase.pluginManager.getPlugin(Auth)
-    private val requests = TaskSessionRequests(
+    private val requests = createSessionRequests(supabase, coordinator)
+
+    suspend fun ensureReady() {
+        if (enabled) requests.ensureReady()
+    }
+
+    suspend fun <T> execute(expectedChildId: String? = null, block: suspend () -> T): T =
+        if (enabled) requests.execute(expectedChildId, block) else block()
+}
+
+internal fun createSessionRequests(
+    supabase: SupabaseClient,
+    coordinator: SessionRecoveryCoordinator
+): TaskSessionRequests {
+    val auth = supabase.pluginManager.getPlugin(Auth)
+    return TaskSessionRequests(
         initialize = { auth.awaitInitialization() },
         snapshot = {
             auth.currentSessionOrNull()?.let { session ->
@@ -34,13 +48,6 @@ class TaskSessionGuard @Inject constructor(
         refresh = { auth.refreshCurrentSession() },
         requireRecovery = coordinator::requireRecovery
     )
-
-    suspend fun ensureReady() {
-        if (enabled) requests.ensureReady()
-    }
-
-    suspend fun <T> execute(expectedChildId: String? = null, block: suspend () -> T): T =
-        if (enabled) requests.execute(expectedChildId, block) else block()
 }
 
 internal data class TaskSessionSnapshot(val childId: String, val token: String, val expiresAtMillis: Long)

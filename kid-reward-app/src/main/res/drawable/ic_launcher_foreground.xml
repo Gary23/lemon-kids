@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Vault badge ring -->
+    <path
+        android:fillColor="#006E2F"
+        android:pathData="M54,22A32,32 0 1,0 54,86A32,32 0 1,0 54,22Z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,27A27,27 0 1,0 54,81A27,27 0 1,0 54,27Z" />
+    <!-- Warm golden coin inner -->
+    <path
+        android:fillColor="#FACC15"
+        android:pathData="M54,31A23,23 0 1,0 54,77A23,23 0 1,0 54,31Z" />
+    <!-- Star emblem -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,37.5L58.7,47.1L69.3,48.6L61.6,56.1L63.4,66.6L54,61.6L44.6,66.6L46.4,56.1L38.7,48.6L49.3,47.1Z" />
+    <path
+        android:fillColor="#CA8A04"
+        android:pathData="M54,41.5L57.5,48.6L65.4,49.8L59.7,55.3L61,63.1L54,59.4L47,63.1L48.3,55.3L42.6,49.8L50.5,48.6Z" />
+</vector>
