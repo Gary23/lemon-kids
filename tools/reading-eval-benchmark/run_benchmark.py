@@ -26,6 +26,7 @@ from typing import Any, Dict, List, Optional
 
 from audio_utils import AudioMetrics, analyze_and_trim_wav, ensure_standard_wav
 from evaluator_rules import (
+    _raw_pinyin_for_text,
     build_pinyin_eval_ref_text,
     build_tencent_word_list_ref_text,
     chinese_chars,
@@ -306,6 +307,7 @@ def run_single_case(
                 "status": "intercepted_locally",
                 "strict_tone_pass": False,
                 "lax_tone_pass": False,
+                "lax_nasal_strict_tone_pass": False,
                 "heard_text": "",
                 "heard_pinyin": [],
                 "reasons": ["low_energy_or_silence"],
@@ -314,20 +316,23 @@ def run_single_case(
         elif dry_run:
             group_results["A"] = {"status": "dry_run", "audio_bytes": len(trimmed_bytes)}
         else:
+            asr_params = {"eng_service_type": "16k_zh", "voice_format": "wav", "audio_bytes": len(trimmed_bytes)}
             t0 = time.perf_counter()
             try:
                 asr_resp = call_asr_sentence_recognition(tencent_creds, trimmed_bytes)
                 elapsed = round((time.perf_counter() - t0) * 1000, 1)
                 heard_text = str(asr_resp.get("Result") or "").strip()
-                heard_py = [tok for tok in pinyin_for_text(heard_text) if tok is not None]
+                heard_py = list(_raw_pinyin_for_text(heard_text))
                 align = evaluate_pinyin_alignment(target_text, heard_py)
                 group_results["A"] = {
                     "status": "ok",
+                    "request_params": asr_params,
                     "latency_ms": elapsed,
                     "heard_text": heard_text,
                     "heard_pinyin": heard_py,
                     "strict_tone_pass": align.strict_tone_pass,
                     "lax_tone_pass": align.lax_tone_pass,
+                    "lax_nasal_strict_tone_pass": align.lax_nasal_strict_tone_pass,
                     "mismatched_content": align.mismatched_content_chars,
                     "tone_mismatches": align.tone_mismatch_chars,
                     "omitted_function": align.omitted_function_chars,
@@ -337,6 +342,7 @@ def run_single_case(
             except Exception as exc:
                 group_results["A"] = {
                     "status": "error",
+                    "request_params": asr_params,
                     "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
                     "error": str(exc),
                 }
