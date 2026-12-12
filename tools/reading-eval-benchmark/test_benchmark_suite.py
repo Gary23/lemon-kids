@@ -27,7 +27,7 @@ from evaluator_rules import (
 )
 from record_server import CORE_CASE_IDS, make_handler
 from run_benchmark import summarize_results
-from tencent_clients import TencentCredentials, _strip_wav_header, build_tc3_headers
+from tencent_clients import TencentCredentials, _strip_wav_header, build_soe_websocket_url, build_tc3_headers
 
 
 def _sine_wave(freq_hz: float, duration_ms: int, amplitude: int, sample_rate: int = 16000) -> list[int]:
@@ -83,6 +83,12 @@ class BenchmarkSuiteTests(unittest.TestCase):
         )
         self.assertIn("TC3-HMAC-SHA256 Credential=AKIDTEST/2023-11-14/soe/tc3_request", headers["Authorization"])
         self.assertEqual("TransmitOralProcessWithInit", headers["X-TC-Action"])
+
+        ws_creds = TencentCredentials(secret_id="SID", secret_key="SKEY", app_id="1255826305")
+        ws_url = build_soe_websocket_url(ws_creds, ref_text="袄", eval_mode=1, rec_mode=0, timestamp=1700000000, voice_id="vid-1")
+        self.assertTrue(ws_url.startswith("wss://soe.cloud.tencent.com/soe/api/1255826305?"))
+        self.assertIn("rec_mode=0", ws_url)
+        self.assertIn("signature=", ws_url)
 
         with tempfile.TemporaryDirectory() as tmp:
             wav_p = Path(tmp) / "test.wav"

@@ -648,6 +648,7 @@ def main() -> int:
         secret_key=os.environ.get("TENCENT_SECRET_KEY", "").strip(),
         region=os.environ.get("TENCENT_REGION", "ap-beijing").strip(),
         soe_app_id=os.environ.get("TENCENT_SOE_APP_ID", "").strip(),
+        app_id=os.environ.get("TENCENT_APP_ID", "").strip(),
     )
     llm_cfg = AudioLlmConfig(
         base_url=os.environ.get("AUDIO_LLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1").strip(),

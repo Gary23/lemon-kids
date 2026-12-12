@@ -6,8 +6,13 @@ import base64
 import hashlib
 import hmac
 import json
+import os
+import socket
+import ssl
+import struct
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass
@@ -20,6 +25,7 @@ class TencentCredentials:
     secret_key: str
     region: str = "ap-beijing"
     soe_app_id: str = ""
+    app_id: str = ""
 
     @property
     def configured(self) -> bool:
@@ -116,6 +122,178 @@ def _post_tc3(
     return response
 
 
+def build_soe_websocket_url(
+    creds: TencentCredentials,
+    ref_text: str,
+    eval_mode: int,
+    text_mode: int = 0,
+    score_coeff: float = 1.0,
+    rec_mode: int = 0,
+    server_engine_type: str = "16k_zh",
+    voice_format: int = 1,
+    timestamp: Optional[int] = None,
+    voice_id: Optional[str] = None,
+) -> str:
+    """
+    构造与客户端 qcloud-soe AAR 完全一致的 wss://soe.cloud.tencent.com/soe/api/{app_id} 签名 URL。
+    """
+    if not creds.app_id:
+        raise ValueError("缺少 TENCENT_APP_ID")
+    ts = timestamp if timestamp is not None else int(time.time())
+    vid = voice_id or str(uuid.uuid4())
+    params: Dict[str, str] = {
+        "eval_mode": str(eval_mode),
+        "expired": str(ts + 36000),
+        "nonce": str(ts),
+        "rec_mode": str(rec_mode),
+        "ref_text": ref_text,
+        "score_coeff": str(score_coeff),
+        "secretid": creds.secret_id,
+        "sentence_info_enabled": "1",
+        "server_engine_type": server_engine_type,
+        "text_mode": str(text_mode),
+        "timestamp": str(ts),
+        "voice_format": str(voice_format),
+        "voice_id": vid,
+    }
+    sorted_items = sorted(params.items(), key=lambda kv: kv[0])
+    raw_query = "&".join(f"{k}={v}" for k, v in sorted_items)
+    sign_str = f"soe.cloud.tencent.com/soe/api/{creds.app_id}?{raw_query}"
+    digest = hmac.new(creds.secret_key.encode("utf-8"), sign_str.encode("utf-8"), hashlib.sha1).digest()
+    signature = base64.b64encode(digest).decode("ascii")
+    encoded_query = "&".join(
+        f"{urllib.parse.quote(k, safe='')}={urllib.parse.quote(v, safe='')}"
+        for k, v in sorted_items
+    )
+    return f"wss://soe.cloud.tencent.com/soe/api/{creds.app_id}?{encoded_query}&signature={urllib.parse.quote(signature, safe='')}"
+
+
+def _ws_send_frame(sock: ssl.SSLSocket, opcode: int, payload: bytes) -> None:
+    header = bytearray([0x80 | opcode])
+    length = len(payload)
+    if length < 126:
+        header.append(0x80 | length)
+    elif length < 65536:
+        header.append(0x80 | 126)
+        header.extend(struct.pack("!H", length))
+    else:
+        header.append(0x80 | 127)
+        header.extend(struct.pack("!Q", length))
+    mask = os.urandom(4)
+    header.extend(mask)
+    masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+    sock.sendall(bytes(header) + masked)
+
+
+def _recv_exact(sock: ssl.SSLSocket, n: int) -> bytes:
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("WebSocket 连接提前关闭")
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def _ws_recv_frame(sock: ssl.SSLSocket) -> tuple[int, bytes]:
+    b1, b2 = _recv_exact(sock, 2)
+    opcode = b1 & 0x0F
+    masked = bool(b2 & 0x80)
+    length = b2 & 0x7F
+    if length == 126:
+        length = struct.unpack("!H", _recv_exact(sock, 2))[0]
+    elif length == 127:
+        length = struct.unpack("!Q", _recv_exact(sock, 8))[0]
+    mask_key = _recv_exact(sock, 4) if masked else b""
+    payload = _recv_exact(sock, length) if length else b""
+    if masked:
+        payload = bytes(b ^ mask_key[i % 4] for i, b in enumerate(payload))
+    return opcode, payload
+
+
+def call_soe_websocket(
+    creds: TencentCredentials,
+    wav_bytes: bytes,
+    ref_text: str,
+    eval_mode: int,
+    text_mode: int = 0,
+    score_coeff: float = 1.0,
+    rec_mode: int = 0,
+    timeout_s: int = 20,
+) -> Dict[str, Any]:
+    """通过与客户端 SDK 相同的 wss://soe.cloud.tencent.com/soe/api/{app_id} 接口进行评测。"""
+    url = build_soe_websocket_url(
+        creds,
+        ref_text=ref_text,
+        eval_mode=eval_mode,
+        text_mode=text_mode,
+        score_coeff=score_coeff,
+        rec_mode=rec_mode,
+    )
+    parsed = urllib.parse.urlparse(url)
+    path_with_query = f"{parsed.path}?{parsed.query}"
+    ws_key = base64.b64encode(os.urandom(16)).decode("ascii")
+
+    raw_sock = socket.create_connection((parsed.hostname, 443), timeout=timeout_s)
+    ctx = ssl.create_default_context()
+    sock = ctx.wrap_socket(raw_sock, server_hostname=parsed.hostname)
+    try:
+        handshake = (
+            f"GET {path_with_query} HTTP/1.1\r\n"
+            f"Host: {parsed.hostname}\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {ws_key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n"
+        )
+        sock.sendall(handshake.encode("utf-8"))
+        resp_buf = bytearray()
+        while b"\r\n\r\n" not in resp_buf:
+            chunk = sock.recv(4096)
+            if not chunk:
+                raise ConnectionError("WebSocket 握手失败：连接关闭")
+            resp_buf.extend(chunk)
+        status_line = resp_buf.split(b"\r\n", 1)[0].decode("utf-8", errors="replace")
+        if "101" not in status_line:
+            raise RuntimeError(f"WebSocket 握手拒绝: {status_line}")
+
+        pcm_bytes = _strip_wav_header(wav_bytes)
+        if rec_mode == 1:
+            # 腾讯云录音识别模式 (rec_mode=1) 严格要求只发送一个二进制数据包
+            _ws_send_frame(sock, 0x2, pcm_bytes)
+        else:
+            slice_size = 1280
+            for offset in range(0, len(pcm_bytes), slice_size):
+                _ws_send_frame(sock, 0x2, pcm_bytes[offset : offset + slice_size])
+                time.sleep(0.01)
+        _ws_send_frame(sock, 0x1, b'{"type": "end"}')
+
+        while True:
+            opcode, payload = _ws_recv_frame(sock)
+            if opcode == 0x8:  # close
+                raise RuntimeError("WebSocket 未返回 final 结果即关闭")
+            if opcode == 0x9:  # ping
+                _ws_send_frame(sock, 0xA, payload)
+                continue
+            if opcode != 0x1:
+                continue
+            msg = json.loads(payload.decode("utf-8"))
+            code = int(msg.get("code", 0))
+            if code != 0:
+                raise RuntimeError(f"SOE WS {code}: {msg.get('message', '')}")
+            if str(msg.get("final", "0")) == "1":
+                result = msg.get("result")
+                if isinstance(result, dict):
+                    return result
+                return msg
+    finally:
+        try:
+            _ws_send_frame(sock, 0x8, b"")
+        except Exception:
+            pass
+        sock.close()
+
+
 def call_soe_transmit_with_init(
     creds: TencentCredentials,
     wav_bytes: bytes,
@@ -128,9 +306,19 @@ def call_soe_transmit_with_init(
     voice_file_type: int = 2,
 ) -> Dict[str, Any]:
     """
-    调用腾讯云智聆口语评测 TransmitOralProcessWithInit（中文评测默认 ServerType=1）。
-    对于超过流式单包建议大小（> 300KB）且 WorkMode=0 时自动分片，WorkMode=1 时一次性发送。
+    若配置了 TENCENT_APP_ID，优先走与客户端一致的 WebSocket 接口（rec_mode=work_mode）；
+    否则走云 API TransmitOralProcessWithInit。
     """
+    if creds.app_id:
+        return call_soe_websocket(
+            creds=creds,
+            wav_bytes=wav_bytes,
+            ref_text=ref_text,
+            eval_mode=eval_mode,
+            text_mode=text_mode,
+            score_coeff=score_coeff,
+            rec_mode=work_mode,
+        )
     session_id = str(uuid.uuid4())
     base_params: Dict[str, Any] = {
         "SeqId": 1,
