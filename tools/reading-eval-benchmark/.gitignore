@@ -1,0 +1,11 @@
+.env
+audio/*.wav
+audio/*.m4a
+audio/*.mp3
+audio/*.aac
+audio/*.pcm
+results/*.json
+results/*.csv
+results/*.md
+__pycache__/
+.cache_wav/

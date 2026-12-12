@@ -1,0 +1,187 @@
+"""盲测工具套件自测：音频裁剪、TC3签名、SOE规则对齐、双口径拼音比对及 cases.json 校验。"""
+
+from __future__ import annotations
+
+import json
+import math
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+SUITE_DIR = Path(__file__).resolve().parent
+if str(SUITE_DIR) not in sys.path:
+    sys.path.insert(0, str(SUITE_DIR))
+
+from audio_utils import analyze_and_trim_wav, write_wav_samples
+from evaluator_rules import (
+    build_pinyin_eval_ref_text,
+    build_tencent_word_list_ref_text,
+    evaluate_pinyin_alignment,
+    evaluate_soe_response,
+    pinyin_for_text,
+)
+from run_benchmark import summarize_results
+from tencent_clients import TencentCredentials, _strip_wav_header, build_tc3_headers
+
+
+def _sine_wave(freq_hz: float, duration_ms: int, amplitude: int, sample_rate: int = 16000) -> list[int]:
+    count = int(sample_rate * duration_ms / 1000)
+    return [
+        int(amplitude * math.sin(2.0 * math.pi * freq_hz * i / sample_rate))
+        for i in range(count)
+    ]
+
+
+class BenchmarkSuiteTests(unittest.TestCase):
+    def test_cases_json_schema_and_counts(self) -> None:
+        data = json.loads((SUITE_DIR / "cases.json").read_text(encoding="utf-8"))
+        cases = data["cases"]
+        self.assertEqual(47, len(cases))
+        ids = [c["id"] for c in cases]
+        self.assertEqual(len(ids), len(set(ids)))
+        for c in cases:
+            self.assertIn(c["group"], {"G1", "G2", "G3", "G4", "G5"})
+            self.assertIn(c["targetType"], {"character", "word", "sentence"})
+            self.assertIsInstance(c["expected"]["strictTonePass"], bool)
+            self.assertIsInstance(c["expected"]["laxTonePass"], bool)
+            if c["group"] == "G2":
+                self.assertFalse(c["expected"]["strictTonePass"])
+                self.assertTrue(c["expected"]["laxTonePass"])
+
+    def test_audio_silence_detection_and_trimming(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            silent_wav = tmp_dir / "silent.wav"
+            silent_out = tmp_dir / "silent_trim.wav"
+            write_wav_samples(silent_wav, [10] * 16000)  # 1 秒极微弱底噪
+            m_silent = analyze_and_trim_wav(silent_wav, silent_out)
+            self.assertFalse(m_silent.is_valid_speech)
+
+            # 1s 静音 + 0.4s 440Hz 语音 + 1s 静音 = 2.4s
+            samples = [5] * 16000 + _sine_wave(440.0, 400, 12000) + [5] * 16000
+            speech_wav = tmp_dir / "speech.wav"
+            speech_out = tmp_dir / "speech_trim.wav"
+            write_wav_samples(speech_wav, samples)
+            m_speech = analyze_and_trim_wav(speech_wav, speech_out, trim_pad_ms=180)
+            self.assertTrue(m_speech.is_valid_speech)
+            self.assertGreater(m_speech.peak_dbfs, -15.0)
+            self.assertEqual(2400, m_speech.duration_ms)
+            # 裁剪后应大幅缩短至约 400 + 2*180 ≈ 760ms
+            self.assertLess(m_speech.trimmed_duration_ms, 1000)
+            self.assertGreater(m_speech.trimmed_duration_ms, 650)
+
+    def test_tc3_signature_and_wav_strip(self) -> None:
+        creds = TencentCredentials(secret_id="AKIDTEST", secret_key="SECRETKEY", region="ap-beijing")
+        headers = build_tc3_headers(
+            creds, "soe", "soe.tencentcloudapi.com", "TransmitOralProcessWithInit", "2018-07-24", "{}", timestamp=1700000000
+        )
+        self.assertIn("TC3-HMAC-SHA256 Credential=AKIDTEST/2023-11-14/soe/tc3_request", headers["Authorization"])
+        self.assertEqual("TransmitOralProcessWithInit", headers["X-TC-Action"])
+
+        with tempfile.TemporaryDirectory() as tmp:
+            wav_p = Path(tmp) / "test.wav"
+            write_wav_samples(wav_p, [100, -100, 200, -200])
+            raw = wav_p.read_bytes()
+            pcm = _strip_wav_header(raw)
+            self.assertEqual(8, len(pcm))
+
+    def test_pinyin_pro_and_word_list_assembly(self) -> None:
+        self.assertEqual(("zu3", "zhang3"), pinyin_for_text("组长"))
+        self.assertEqual(("yi1", None), pinyin_for_text("衣服"))
+        wl = json.loads(build_tencent_word_list_ref_text("衣服"))
+        self.assertEqual([{"word": "衣", "pron": [["yi1"]]}, {"word": "服"}], wl["wordList"])
+        self.assertEqual("ao3", build_pinyin_eval_ref_text("袄"))
+
+    def test_soe_evaluation_reproduces_ao_failure_log(self) -> None:
+        resp = {
+            "Words": [
+                {"Word": "袄", "PronAccuracy": 38.49, "MatchTag": 0, "PronFluency": 0.95},
+                {"Word": "袄", "PronAccuracy": -1, "MatchTag": 2, "PronFluency": 0},
+                {"Word": "袄", "PronAccuracy": 37.80, "MatchTag": 0, "PronFluency": 0.99},
+            ]
+        }
+        summary = evaluate_soe_response(resp, "袄袄袄", "character", eval_mode=1)
+        self.assertFalse(summary.passed_current_rule)
+        self.assertEqual([0, 1, 2], summary.wrong_indexes)
+        self.assertIn("nonzero_match_tag", summary.reasons)
+        self.assertIn("low_pron_accuracy", summary.reasons)
+        self.assertEqual(-1.0, summary.min_pron_accuracy)
+
+        # EvalMode=8 拼音模式
+        resp_py = {"Words": [{"Word": "*", "PronAccuracy": -1, "MatchTag": 0}, {"Word": "ao3", "PronAccuracy": 72.5, "MatchTag": 0}]}
+        summary_py = evaluate_soe_response(resp_py, "袄", "character", eval_mode=8)
+        self.assertTrue(summary_py.passed_current_rule)
+        self.assertEqual(72.5, summary_py.min_pron_accuracy)
+
+    def test_pinyin_alignment_strict_vs_lax_tone_and_weak_chars(self) -> None:
+        # 1. 完全同音字算对（如袄 -> ao3）
+        ok = evaluate_pinyin_alignment("袄", ["ao3"])
+        self.assertTrue(ok.strict_tone_pass)
+        self.assertTrue(ok.lax_tone_pass)
+
+        # 2. 异调：袄(ao3) 读成 奥(ao4) -> strict拦截, lax通过
+        tone_err = evaluate_pinyin_alignment("袄", ["ao4"])
+        self.assertFalse(tone_err.strict_tone_pass)
+        self.assertTrue(tone_err.lax_tone_pass)
+
+        # 3. 句内异调：小猫吃鱼 读成 小毛吃鱼 -> strict拦截, lax通过
+        tone_word = evaluate_pinyin_alignment("小猫吃鱼", ["xiao3", "mao2", "chi1", "yu2"])
+        self.assertFalse(tone_word.strict_tone_pass)
+        self.assertTrue(tone_word.lax_tone_pass)
+
+        # 4. 异音节错读：小猫吃鱼 读成 小闹吃鱼 -> 双口径均拦截
+        wrong_word = evaluate_pinyin_alignment("小猫吃鱼", ["xiao3", "nao4", "chi1", "yu2"])
+        self.assertFalse(wrong_word.strict_tone_pass)
+        self.assertFalse(wrong_word.lax_tone_pass)
+        self.assertEqual("猫", wrong_word.mismatched_content_chars[0]["char"])
+
+        # 4. 轻声助词弱读省略：春天来了 -> chun1 tian1 lai2
+        weak_omitted = evaluate_pinyin_alignment("春天来了", ["chun1", "tian1", "lai2"])
+        self.assertTrue(weak_omitted.strict_tone_pass)
+        self.assertEqual(["了"], weak_omitted.omitted_function_chars)
+
+        # 5. 实义字漏读：春天来了 -> chun1 lai2 le0（漏了“天”）-> 双口径均拦截
+        content_omitted = evaluate_pinyin_alignment("春天来了", ["chun1", "lai2", "le0"])
+        self.assertFalse(content_omitted.strict_tone_pass)
+        self.assertFalse(content_omitted.lax_tone_pass)
+        self.assertEqual(["天"], content_omitted.omitted_content_chars)
+
+    def test_end_to_end_dry_run_with_synthetic_audio(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            audio_dir = tmp_dir / "audio"
+            results_dir = tmp_dir / "results"
+            audio_dir.mkdir()
+            write_wav_samples(audio_dir / "G1-01.wav", [5] * 4000 + _sine_wave(350.0, 350, 10000) + [5] * 4000)
+            write_wav_samples(audio_dir / "G5-01.wav", [4] * 16000)
+
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(SUITE_DIR / "run_benchmark.py"),
+                    "--audio-dir",
+                    str(audio_dir),
+                    "--results-dir",
+                    str(results_dir),
+                    "--case",
+                    "G1-01,G5-01",
+                    "--groups",
+                    "S0,S1,S2,S3,A,B-Blind",
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            self.assertIn("完成！", proc.stdout)
+            reports = list(results_dir.glob("benchmark_report_*.md"))
+            self.assertEqual(1, len(reports))
+            report_text = reports[0].read_text(encoding="utf-8")
+            self.assertIn("G1-01", report_text)
+            self.assertIn("G5-01", report_text)
+
+
+if __name__ == "__main__":
+    unittest.main()
