@@ -88,21 +88,19 @@ def build_tencent_word_list_ref_text(text: str) -> str:
 
 
 def build_pinyin_eval_ref_text(text: str) -> str:
-    """为 SOE EvalMode=8（拼音评测）生成空格分隔的数字拼音参考文本。"""
+    """为 SOE EvalMode=8（拼音评测）生成空格分隔的数字拼音参考文本（保留词句上下文轻声基音如 le）。"""
     chars = chinese_chars(text)
-    tokens = pinyin_for_text(text)
+    raw_tokens = _raw_pinyin_for_text(text)
     parts: List[str] = []
-    for ch, tok in zip(chars, tokens):
-        if tok is not None:
-            parts.append(tok)
+    for ch, raw in zip(chars, raw_tokens):
+        b, t = normalize_pinyin_token(raw)
+        if not b:
+            parts.append(ch)
+        elif t in ("1", "2", "3", "4"):
+            parts.append(f"{b}{t}")
         else:
-            # 轻声在拼音评测模式下需给出合法音节形式，取不带声调形式或补 0
-            js = (
-                f"const {{ pinyin }} = require({json.dumps(str(PINYIN_PRO_DIR))});"
-                f"console.log(pinyin({json.dumps(ch, ensure_ascii=False)}, {{ toneType: 'num', type: 'array', v: true }})[0] || '');"
-            )
-            fallback = subprocess.check_output(["node", "-e", js], text=True).strip().lower()
-            parts.append(fallback or ch)
+            # 轻声 0 统一传不带调或 5/0 依语境保留正确基音（如 le 而非单字 liao）
+            parts.append(f"{b}0" if t == "0" else b)
     return " ".join(parts)
 
 

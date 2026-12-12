@@ -28,6 +28,12 @@ from audio_utils import analyze_and_trim_wav, ensure_standard_wav
 
 BASE_DIR = Path(__file__).resolve().parent
 CORE_CASE_IDS = ["G1-01", "G1-01b", "G1-13", "G1-10", "G3-01", "G3-08", "G4-01", "G5-01"]
+ROUND2_CASE_IDS = [
+    "G2-01", "G2-02", "G2-05",
+    "G4-04", "G4-05", "G4-02",
+    "G1-02", "G1-04", "G1-06", "G1-09", "G1-11", "G1-12",
+    "G3-06", "G3-11",
+]
 SUPPORTED_EXTS = (".wav", ".m4a", ".mp3", ".aac", ".pcm")
 
 
@@ -149,13 +155,30 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     .title { font-size: 20px; font-weight: 700; }
     .mode-switch {
-      display: inline-flex; background: #e6efe8; border-radius: 999px; padding: 4px;
+      display: inline-flex; flex-wrap: wrap; gap: 4px; background: #e6efe8; border-radius: 16px; padding: 4px;
     }
     .mode-btn {
-      border: 0; background: transparent; padding: 8px 14px; border-radius: 999px;
-      font-size: 14px; font-weight: 600; color: var(--muted); cursor: pointer;
+      border: 0; background: transparent; padding: 7px 12px; border-radius: 12px;
+      font-size: 13px; font-weight: 600; color: var(--muted); cursor: pointer;
     }
     .mode-btn.active { background: var(--card); color: var(--leaf); box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+    .custom-bar {
+      display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px;
+      background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 10px 14px;
+    }
+    .custom-bar input, .custom-bar select {
+      border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font-size: 15px;
+      background: #fbfdfb; color: var(--ink);
+    }
+    .custom-bar input[type="text"] { flex: 1; min-width: 150px; }
+    .btn-add {
+      border: 0; border-radius: 10px; padding: 9px 14px; font-size: 14px; font-weight: 700;
+      background: var(--leaf); color: #fff; cursor: pointer;
+    }
+    .auto-next {
+      display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted);
+      cursor: pointer; user-select: none;
+    }
     .card {
       background: var(--card); border: 1px solid var(--line); border-radius: 22px;
       padding: 20px 22px; box-shadow: 0 6px 20px rgba(31,46,36,.05);
@@ -231,9 +254,23 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <div class="topbar">
     <div class="title">🍋 柠檬认字 · 平板提词录音板</div>
     <div class="mode-switch">
-      <button id="btnCore" class="mode-btn active" onclick="setMode('core')">核心 8 条（推荐先录）</button>
-      <button id="btnAll" class="mode-btn" onclick="setMode('all')">全部 47 条</button>
+      <button id="btnRound2" class="mode-btn active" onclick="setMode('round2')">第二轮补测 (14条)</button>
+      <button id="btnCore" class="mode-btn" onclick="setMode('core')">核心 8 条</button>
+      <button id="btnCustom" class="mode-btn" onclick="setMode('custom')">自选难字 (0)</button>
+      <button id="btnAll" class="mode-btn" onclick="setMode('all')">全部 47+</button>
     </div>
+  </div>
+
+  <div class="custom-bar">
+    <span style="font-size:13px;font-weight:700;color:var(--ink);">➕ 随手加测自家难字：</span>
+    <select id="customType">
+      <option value="character">单字</option>
+      <option value="word">词语</option>
+      <option value="sentence">句子</option>
+    </select>
+    <input id="customText" type="text" placeholder="输入平时易标红的字/词/句（如：桂）" />
+    <button class="btn-add" onclick="addCustomCase()">加入并录制</button>
+    <label class="auto-next"><input id="autoNextChk" type="checkbox" checked /> 保存后自动跳下一条</label>
   </div>
 
   <div class="card">
@@ -293,13 +330,15 @@ const GROUP_LABELS = {
   G2: 'G2 · 异调测试（故意读错声调）',
   G3: 'G3 · 错字拦截（故意读成别的字）',
   G4: 'G4 · 句子完整性（漏实义/弱虚词）',
-  G5: 'G5 · 无效音频（底噪/截断）'
+  G5: 'G5 · 无效音频（底噪/截断）',
+  CUSTOM: 'CUSTOM · 孩子常错难字实测'
 };
 const TYPE_LABELS = { character: '单字', word: '词语', sentence: '句子' };
 
 let allCases = [];
 let coreIds = [];
-let viewMode = 'core';
+let round2Ids = [];
+let viewMode = 'round2';
 let filteredCases = [];
 let currentIndex = 0;
 
@@ -318,22 +357,33 @@ async function fetchCases(keepCaseId = null) {
   const data = await res.json();
   allCases = data.cases;
   coreIds = data.core_ids;
+  round2Ids = data.round2_ids || [];
+  const customCount = allCases.filter(c => c.group === 'CUSTOM').length;
+  document.getElementById('btnCustom').textContent = `自选难字 (${customCount})`;
   applyFilter(keepCaseId);
 }
 
 function setMode(mode) {
   if (isRecording) return;
   viewMode = mode;
+  document.getElementById('btnRound2').classList.toggle('active', mode === 'round2');
   document.getElementById('btnCore').classList.toggle('active', mode === 'core');
+  document.getElementById('btnCustom').classList.toggle('active', mode === 'custom');
   document.getElementById('btnAll').classList.toggle('active', mode === 'all');
   const curId = filteredCases[currentIndex]?.id || null;
   applyFilter(curId);
 }
 
 function applyFilter(keepCaseId = null) {
-  filteredCases = viewMode === 'core'
-    ? coreIds.map(id => allCases.find(c => c.id === id)).filter(Boolean)
-    : allCases.slice();
+  if (viewMode === 'round2') {
+    filteredCases = round2Ids.map(id => allCases.find(c => c.id === id)).filter(Boolean);
+  } else if (viewMode === 'core') {
+    filteredCases = coreIds.map(id => allCases.find(c => c.id === id)).filter(Boolean);
+  } else if (viewMode === 'custom') {
+    filteredCases = allCases.filter(c => c.group === 'CUSTOM');
+  } else {
+    filteredCases = allCases.slice();
+  }
   let idx = keepCaseId ? filteredCases.findIndex(c => c.id === keepCaseId) : -1;
   if (idx < 0) {
     idx = filteredCases.findIndex(c => !c.recorded);
@@ -360,7 +410,20 @@ function renderSelect() {
 
 function renderCurrent() {
   const c = filteredCases[currentIndex];
-  if (!c) return;
+  const pb = document.getElementById('playbackBox');
+  const player = document.getElementById('audioPlayer');
+  if (!c) {
+    document.getElementById('groupBadge').textContent = viewMode === 'custom' ? 'CUSTOM' : '空';
+    document.getElementById('recordedBadge').textContent = '暂无用例';
+    document.getElementById('targetType').textContent = '提示';
+    document.getElementById('targetText').textContent = '暂无内容';
+    document.getElementById('guideBox').textContent = '请在上方输入框添加孩子平时易标红的字、词或句子。';
+    player.removeAttribute('src');
+    pb.classList.remove('show');
+    document.getElementById('recordBtn').disabled = true;
+    return;
+  }
+  document.getElementById('recordBtn').disabled = false;
   document.getElementById('caseSelect').selectedIndex = currentIndex;
   document.getElementById('groupBadge').textContent = GROUP_LABELS[c.group] || c.group;
   const recBadge = document.getElementById('recordedBadge');
@@ -373,8 +436,6 @@ function renderCurrent() {
   document.getElementById('targetText').textContent = c.baselineRefText || c.targetText;
   document.getElementById('guideBox').textContent = `朗读指引：${c.recordingGuide}`;
 
-  const pb = document.getElementById('playbackBox');
-  const player = document.getElementById('audioPlayer');
   if (c.recorded) {
     player.src = `/api/audio?id=${encodeURIComponent(c.id)}&t=${Date.now()}`;
     pb.classList.add('show');
@@ -560,7 +621,18 @@ async function stopAndUpload() {
     const tip = (!result.is_valid_speech && cur.group !== 'G5')
       ? '⚠️ 已保存，但声音偏小或过短，如非刻意录静音建议重录'
       : `✅ 已保存 ${cur.id}.wav（${result.duration_ms}ms，峰值 ${result.peak_dbfs}dB）`;
-    setStatus(tip, (!result.is_valid_speech && cur.group !== 'G5') ? 'err' : 'ok');
+    const isGood = result.is_valid_speech || cur.group === 'G5';
+    setStatus(tip, isGood ? 'ok' : 'err');
+    if (isGood && document.getElementById('autoNextChk').checked) {
+      setTimeout(() => {
+        if (isRecording) return;
+        const after = filteredCases.findIndex((c, i) => i > currentIndex && !c.recorded);
+        if (after >= 0) {
+          currentIndex = after;
+          renderCurrent();
+        }
+      }, 700);
+    }
   } catch (err) {
     setStatus(`保存失败：${err.message || err}`, 'err');
   } finally {
@@ -570,6 +642,35 @@ async function stopAndUpload() {
     document.getElementById('prevBtn').disabled = currentIndex <= 0;
     document.getElementById('nextBtn').disabled = currentIndex >= filteredCases.length - 1;
   }
+}
+
+async function addCustomCase() {
+  if (isRecording) return;
+  const textEl = document.getElementById('customText');
+  const typeEl = document.getElementById('customType');
+  const text = (textEl.value || '').trim();
+  if (!text) {
+    setStatus('请先输入要加测的汉字、词语或句子', 'err');
+    return;
+  }
+  const resp = await fetch('/api/custom_cases', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ targetType: typeEl.value, targetText: text })
+  });
+  const data = await resp.json();
+  if (!resp.ok) {
+    setStatus(data.error || '添加失败', 'err');
+    return;
+  }
+  textEl.value = '';
+  viewMode = 'custom';
+  document.getElementById('btnRound2').classList.remove('active');
+  document.getElementById('btnCore').classList.remove('active');
+  document.getElementById('btnCustom').classList.add('active');
+  document.getElementById('btnAll').classList.remove('active');
+  await fetchCases(data.case.id);
+  setStatus(`已添加自定义难字 ${data.case.id}，直接点击下方开始录音即可`, 'ok');
 }
 
 async function deleteCurrent() {
@@ -588,8 +689,25 @@ fetchCases();
 
 
 def make_handler(cases_path: Path, audio_dir: Path, cache_dir: Path):
-    cases_data = json.loads(cases_path.read_text(encoding="utf-8"))
-    cases_by_id: Dict[str, Dict[str, Any]] = {c["id"]: c for c in cases_data["cases"]}
+    base_cases_data = json.loads(cases_path.read_text(encoding="utf-8"))
+    custom_cases_path = cases_path.parent / "custom_cases.json"
+
+    def _load_all_cases() -> List[Dict[str, Any]]:
+        merged = list(base_cases_data["cases"])
+        if custom_cases_path.exists():
+            try:
+                cdata = json.loads(custom_cases_path.read_text(encoding="utf-8"))
+                if isinstance(cdata.get("cases"), list):
+                    merged.extend(cdata["cases"])
+            except Exception:
+                pass
+        return merged
+
+    def _find_case(case_id: str) -> Optional[Dict[str, Any]]:
+        for c in _load_all_cases():
+            if c["id"] == case_id:
+                return c
+        return None
 
     class RecorderHandler(BaseHTTPRequestHandler):
         def log_message(self, format: str, *args: Any) -> None:
@@ -616,7 +734,7 @@ def make_handler(cases_path: Path, audio_dir: Path, cache_dir: Path):
 
             if parsed.path == "/api/cases":
                 enriched: List[Dict[str, Any]] = []
-                for c in cases_data["cases"]:
+                for c in _load_all_cases():
                     item = dict(c)
                     af = _find_audio_file(audio_dir, c["id"])
                     if af is not None:
@@ -631,13 +749,20 @@ def make_handler(cases_path: Path, audio_dir: Path, cache_dir: Path):
                     else:
                         item["recorded"] = False
                     enriched.append(item)
-                self._send_json(HTTPStatus.OK, {"cases": enriched, "core_ids": CORE_CASE_IDS})
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "cases": enriched,
+                        "core_ids": CORE_CASE_IDS,
+                        "round2_ids": ROUND2_CASE_IDS,
+                    },
+                )
                 return
 
             if parsed.path == "/api/audio":
                 qs = urllib.parse.parse_qs(parsed.query)
                 case_id = (qs.get("id") or [""])[0]
-                if case_id not in cases_by_id:
+                if not _find_case(case_id):
                     self._send_json(HTTPStatus.NOT_FOUND, {"error": "无效用例 ID"})
                     return
                 af = _find_audio_file(audio_dir, case_id)
@@ -657,12 +782,60 @@ def make_handler(cases_path: Path, audio_dir: Path, cache_dir: Path):
 
         def do_POST(self) -> None:
             parsed = urllib.parse.urlparse(self.path)
+            if parsed.path == "/api/custom_cases":
+                length = int(self.headers.get("Content-Length") or "0")
+                if length <= 0 or length > 64 * 1024:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "请求内容无效"})
+                    return
+                try:
+                    req_body = json.loads(self.rfile.read(length).decode("utf-8"))
+                except Exception:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "JSON 格式错误"})
+                    return
+                target_type = str(req_body.get("targetType") or "character").strip()
+                target_text = str(req_body.get("targetText") or "").strip()
+                if target_type not in ("character", "word", "sentence") or not target_text:
+                    self._send_json(HTTPStatus.BAD_REQUEST, {"error": "请输入有效的字/词/句和类型"})
+                    return
+                existing_custom: List[Dict[str, Any]] = []
+                if custom_cases_path.exists():
+                    try:
+                        existing_custom = json.loads(custom_cases_path.read_text(encoding="utf-8")).get("cases", [])
+                    except Exception:
+                        existing_custom = []
+                used_nums = {
+                    int(c["id"].split("-")[1])
+                    for c in existing_custom
+                    if isinstance(c.get("id"), str) and c["id"].startswith("CUSTOM-") and c["id"].split("-")[1].isdigit()
+                }
+                next_num = 1
+                while next_num in used_nums:
+                    next_num += 1
+                new_case = {
+                    "id": f"CUSTOM-{next_num:02d}",
+                    "group": "CUSTOM",
+                    "targetType": target_type,
+                    "targetText": target_text,
+                    "baselineRefText": target_text,
+                    "isConcatReadOnly": False,
+                    "recordingGuide": f"孩子按平时自然语速正常朗读 1 遍「{target_text}」。",
+                    "focus": "家长自选高频难点字词句实测。",
+                    "expected": {"strictTonePass": True, "laxTonePass": True},
+                }
+                existing_custom.append(new_case)
+                custom_cases_path.write_text(
+                    json.dumps({"cases": existing_custom}, ensure_ascii=False, indent=2),
+                    encoding="utf-8",
+                )
+                self._send_json(HTTPStatus.OK, {"case": new_case})
+                return
+
             if parsed.path != "/api/upload":
                 self._send_json(HTTPStatus.NOT_FOUND, {"error": "Not found"})
                 return
             qs = urllib.parse.parse_qs(parsed.query)
             case_id = (qs.get("id") or [""])[0]
-            if case_id not in cases_by_id:
+            if not _find_case(case_id):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "无效用例 ID"})
                 return
 
@@ -714,7 +887,7 @@ def make_handler(cases_path: Path, audio_dir: Path, cache_dir: Path):
                 return
             qs = urllib.parse.parse_qs(parsed.query)
             case_id = (qs.get("id") or [""])[0]
-            if case_id not in cases_by_id:
+            if not _find_case(case_id):
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "无效用例 ID"})
                 return
             for ext in SUPPORTED_EXTS:

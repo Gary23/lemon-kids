@@ -435,7 +435,7 @@ def summarize_results(records: List[Dict[str, Any]], groups: List[str]) -> Dict[
                 exp = r["expected"]
                 expect_pass = exp["strictTonePass"] if pol == "strict_tone" else exp["laxTonePass"]
 
-                if r["group"] == "G1":
+                if r["group"] in ("G1", "CUSTOM"):
                     tp_total += 1
                     if passed:
                         tp_pass += 1
@@ -489,7 +489,7 @@ def summarize_results(records: List[Dict[str, Any]], groups: List[str]) -> Dict[
                     if not p or p.get("status") not in ("ok", "intercepted_locally"):
                         continue
                     ok = bool(p.get(key))
-                    if r["group"] == "G1":
+                    if r["group"] in ("G1", "CUSTOM"):
                         g1_c += 1
                         if ok:
                             g1_ok += 1
@@ -661,7 +661,15 @@ def main() -> int:
     trim_pad_ms = int(os.environ.get("AUDIO_TRIM_PAD_MS", "180"))
 
     cases_data = json.loads(Path(args.cases).read_text(encoding="utf-8"))
-    cases = cases_data["cases"]
+    cases = list(cases_data["cases"])
+    custom_cases_path = Path(args.cases).parent / "custom_cases.json"
+    if custom_cases_path.exists():
+        try:
+            custom_data = json.loads(custom_cases_path.read_text(encoding="utf-8"))
+            if isinstance(custom_data.get("cases"), list):
+                cases.extend(custom_data["cases"])
+        except Exception as exc:
+            print(f"读取自定义用例 {custom_cases_path.name} 失败: {exc}")
     if args.case.strip():
         filter_ids = {x.strip() for x in args.case.split(",") if x.strip()}
         cases = [c for c in cases if c["id"] in filter_ids]

@@ -25,7 +25,7 @@ from evaluator_rules import (
     evaluate_soe_response,
     pinyin_for_text,
 )
-from record_server import CORE_CASE_IDS, make_handler
+from record_server import CORE_CASE_IDS, ROUND2_CASE_IDS, make_handler
 from run_benchmark import summarize_results
 from tencent_clients import TencentCredentials, _strip_wav_header, build_soe_websocket_url, build_tc3_headers
 
@@ -103,6 +103,7 @@ class BenchmarkSuiteTests(unittest.TestCase):
         wl = json.loads(build_tencent_word_list_ref_text("衣服"))
         self.assertEqual([{"word": "衣", "pron": [["yi1"]]}, {"word": "服"}], wl["wordList"])
         self.assertEqual("ao3", build_pinyin_eval_ref_text("袄"))
+        self.assertEqual("chun1 tian1 lai2 le0", build_pinyin_eval_ref_text("春天来了"))
 
     def test_soe_evaluation_reproduces_ao_failure_log(self) -> None:
         resp = {
@@ -206,7 +207,9 @@ class BenchmarkSuiteTests(unittest.TestCase):
             audio_dir = tmp_dir / "audio"
             cache_dir = tmp_dir / "cache"
             audio_dir.mkdir()
-            handler_cls = make_handler(SUITE_DIR / "cases.json", audio_dir, cache_dir)
+            cases_copy = tmp_dir / "cases.json"
+            cases_copy.write_text((SUITE_DIR / "cases.json").read_text(encoding="utf-8"), encoding="utf-8")
+            handler_cls = make_handler(cases_copy, audio_dir, cache_dir)
             server = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
             port = server.server_address[1]
             t = threading.Thread(target=server.serve_forever, daemon=True)
@@ -218,7 +221,18 @@ class BenchmarkSuiteTests(unittest.TestCase):
 
                 cases_resp = json.loads(urllib.request.urlopen(f"{base}/api/cases").read().decode("utf-8"))
                 self.assertEqual(CORE_CASE_IDS, cases_resp["core_ids"])
+                self.assertEqual(ROUND2_CASE_IDS, cases_resp["round2_ids"])
                 self.assertEqual(47, len(cases_resp["cases"]))
+
+                custom_req = urllib.request.Request(
+                    f"{base}/api/custom_cases",
+                    data=json.dumps({"targetType": "character", "targetText": "桂"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                custom_resp = json.loads(urllib.request.urlopen(custom_req).read().decode("utf-8"))
+                self.assertEqual("CUSTOM-01", custom_resp["case"]["id"])
+                self.assertEqual("CUSTOM", custom_resp["case"]["group"])
 
                 wav_src = tmp_dir / "upload.wav"
                 write_wav_samples(wav_src, _sine_wave(350.0, 300, 12000))

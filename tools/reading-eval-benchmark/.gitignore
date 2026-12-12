@@ -1,4 +1,5 @@
 .env
+custom_cases.json
 audio/*.wav
 audio/*.m4a
 audio/*.mp3
