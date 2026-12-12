@@ -273,13 +273,36 @@ def evaluate_soe_response(
     )
 
 
+_UNICODE_TONE_MARKS: Dict[str, Tuple[str, str]] = {
+    "ā": ("a", "1"), "á": ("a", "2"), "ǎ": ("a", "3"), "à": ("a", "4"),
+    "ē": ("e", "1"), "é": ("e", "2"), "ě": ("e", "3"), "è": ("e", "4"),
+    "ī": ("i", "1"), "í": ("i", "2"), "ǐ": ("i", "3"), "ì": ("i", "4"),
+    "ō": ("o", "1"), "ó": ("o", "2"), "ǒ": ("o", "3"), "ò": ("o", "4"),
+    "ū": ("u", "1"), "ú": ("u", "2"), "ǔ": ("u", "3"), "ù": ("u", "4"),
+    "ǖ": ("v", "1"), "ǘ": ("v", "2"), "ǚ": ("v", "3"), "ǜ": ("v", "4"),
+    "ń": ("n", "2"), "ň": ("n", "3"), "ǹ": ("n", "4"),
+    "ḿ": ("m", "2"),
+}
+
+
 def normalize_pinyin_token(raw: str) -> Tuple[str, str]:
-    """将数字拼音拆分为 (base_syllable, tone)，并兼容 jv/qv/xv/yv 等 ü 写法。"""
-    s = raw.strip().lower().replace("ü", "v").replace("u:", "v")
-    m = re.fullmatch(r"([a-zv]+)([0-5]?)", s)
+    """将数字拼音或声调符号拼音拆分为 (base_syllable, tone)，并兼容 jv/qv/xv/yv 等 ü 写法。"""
+    s = raw.strip().lower().replace("'", "").replace("ü", "v").replace("u:", "v")
+    detected_tone = ""
+    chars: List[str] = []
+    for ch in s:
+        if ch in _UNICODE_TONE_MARKS:
+            base_ch, tone_digit = _UNICODE_TONE_MARKS[ch]
+            chars.append(base_ch)
+            if not detected_tone:
+                detected_tone = tone_digit
+        else:
+            chars.append(ch)
+    s_clean = "".join(chars)
+    m = re.fullmatch(r"([a-zv]+)([0-5]?)", s_clean)
     if not m:
-        return s, ""
-    base, tone = m.group(1), m.group(2)
+        return s_clean, detected_tone
+    base, tone = m.group(1), (m.group(2) or detected_tone)
     base = re.sub(r"^([jqxy])v", r"\1u", base)
     return base, tone
 

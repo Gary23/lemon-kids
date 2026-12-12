@@ -23,9 +23,11 @@ from evaluator_rules import (
     build_tencent_word_list_ref_text,
     evaluate_pinyin_alignment,
     evaluate_soe_response,
+    normalize_pinyin_token,
     pinyin_for_text,
 )
-from record_server import CORE_CASE_IDS, ROUND2_CASE_IDS, ROUND3_CASE_IDS, make_handler
+from llm_audio_client import _normalize_blind_payload
+from record_server import CORE_CASE_IDS, ROUND2_CASE_IDS, ROUND3_CASE_IDS, ROUND4_CASE_IDS, make_handler
 from run_benchmark import summarize_results
 from tencent_clients import TencentCredentials, _strip_wav_header, build_soe_websocket_url, build_tc3_headers
 
@@ -42,7 +44,7 @@ class BenchmarkSuiteTests(unittest.TestCase):
     def test_cases_json_schema_and_counts(self) -> None:
         data = json.loads((SUITE_DIR / "cases.json").read_text(encoding="utf-8"))
         cases = data["cases"]
-        self.assertEqual(55, len(cases))
+        self.assertEqual(60, len(cases))
         ids = [c["id"] for c in cases]
         self.assertEqual(len(ids), len(set(ids)))
         for c in cases:
@@ -159,6 +161,19 @@ class BenchmarkSuiteTests(unittest.TestCase):
         self.assertFalse(content_omitted.lax_tone_pass)
         self.assertEqual(["天"], content_omitted.omitted_content_chars)
 
+    def test_unicode_tone_marks_and_compact_blind_payload(self) -> None:
+        self.assertEqual(("ao", "3"), normalize_pinyin_token("ǎo"))
+        self.assertEqual(("yu", "2"), normalize_pinyin_token("yú"))
+        self.assertEqual(("lv", "4"), normalize_pinyin_token("lǜ"))
+        self.assertEqual(("ju", "3"), normalize_pinyin_token("jǔ"))
+        normalized = _normalize_blind_payload({"v": True, "t": "山羊", "p": ["san1", "yang2"]})
+        self.assertTrue(normalized["is_valid_speech"])
+        self.assertEqual("山羊", normalized["heard_text"])
+        self.assertEqual(["san1", "yang2"], normalized["heard_pinyin"])
+        align = evaluate_pinyin_alignment("山羊", normalized["heard_pinyin"])
+        self.assertFalse(align.strict_tone_pass)
+        self.assertFalse(align.lax_tone_pass)
+
         # 6. 上下文轻声(如“春天来了”中的“了”应识别为 le0 而非单字 liao3)与 yv/yu 写法兼容
         matched_le = evaluate_pinyin_alignment("春天来了", ["chun1", "tian1", "lai2", "le5"])
         self.assertTrue(matched_le.strict_tone_pass)
@@ -238,7 +253,8 @@ class BenchmarkSuiteTests(unittest.TestCase):
                 self.assertEqual(CORE_CASE_IDS, cases_resp["core_ids"])
                 self.assertEqual(ROUND2_CASE_IDS, cases_resp["round2_ids"])
                 self.assertEqual(ROUND3_CASE_IDS, cases_resp["round3_ids"])
-                self.assertEqual(55, len(cases_resp["cases"]))
+                self.assertEqual(ROUND4_CASE_IDS, cases_resp["round4_ids"])
+                self.assertEqual(60, len(cases_resp["cases"]))
 
                 custom_req = urllib.request.Request(
                     f"{base}/api/custom_cases",

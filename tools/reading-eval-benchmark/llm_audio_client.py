@@ -16,6 +16,7 @@ class AudioLlmConfig:
     base_url: str
     api_key: str
     model: str
+    timeout_s: int = 30
 
     @property
     def configured(self) -> bool:
@@ -23,13 +24,12 @@ class AudioLlmConfig:
 
 
 BLIND_SYSTEM_PROMPT = (
-    "你是一个极其严谨的儿童普通话语音听写员。"
-    "你完全不知道说话者正在读什么目标字词。请纯粹根据音频里的真实发音进行客观听写。\n"
-    "要求：\n"
-    "1. 如果没有清晰人声（仅有底噪、杂音、按键声或音量极微弱听不清），将 is_valid_speech 设为 false，heard_text 设为空字符串，heard_pinyin 设为空数组。\n"
-    "2. 如果有清晰人声，按顺序输出你真实听到的每个音节的数字拼音（如 ao3, hao3, zai4, de0），严格保留你听到的声母、韵母和声调，不要猜测或脑补。\n"
-    "3. 仅返回合法 JSON，不要输出任何额外解释或 markdown 代码块：\n"
-    '{"is_valid_speech":true,"heard_text":"袄","heard_pinyin":["ao3"],"clarity":"clear","notes":"简短客观说明"}'
+    "严谨儿童普通话语音听写员（无目标文本先验）。纯按真实声音听写，禁止脑补：\n"
+    "1. 无清晰人声(底噪/敲击/过弱) -> v=false, t=\"\", p=[]\n"
+    "2. 有清晰人声 -> 输出逐音节数字声调拼音(如ao3,shan1,san1,de0)，"
+    "严禁把平翘舌z/c/s与zh/ch/sh、n/l、前后鼻音或声调脑补改对\n"
+    "3. 只能输出一行合法JSON，不要解释、标点外文本或代码块：\n"
+    '{"v":true,"t":"汉字","p":["pin1"]}'
 )
 
 ANCHORED_SYSTEM_PROMPT = (
@@ -114,6 +114,27 @@ def _post_chat_completions_sse(
     return parsed["choices"][0]["message"]["content"]
 
 
+def _normalize_blind_payload(parsed: Dict[str, Any]) -> Dict[str, Any]:
+    """统一精简键(v/t/p)与完整键(is_valid_speech/heard_text/heard_pinyin)。"""
+    valid = parsed.get("v") if "v" in parsed else parsed.get("is_valid_speech")
+    heard_text = parsed.get("t") if "t" in parsed else parsed.get("heard_text", "")
+    raw_pinyin = parsed.get("p") if "p" in parsed else parsed.get("heard_pinyin", [])
+    tokens: list[str] = []
+    if isinstance(raw_pinyin, str):
+        tokens = [tok for tok in raw_pinyin.replace(",", " ").split() if tok]
+    elif isinstance(raw_pinyin, list):
+        for item in raw_pinyin:
+            if isinstance(item, str):
+                tokens.extend([tok for tok in item.replace(",", " ").split() if tok])
+    return {
+        "is_valid_speech": bool(valid),
+        "heard_text": str(heard_text or ""),
+        "heard_pinyin": tokens,
+        "clarity": str(parsed.get("clarity", "")),
+        "notes": str(parsed.get("notes", "")),
+    }
+
+
 def call_audio_llm_blind(config: AudioLlmConfig, wav_bytes: bytes) -> Dict[str, Any]:
     """B-Blind：完全不传入目标文字，纯粹要求音频模型做无偏听写。"""
     b64 = base64.b64encode(wav_bytes).decode("ascii")
@@ -128,12 +149,12 @@ def call_audio_llm_blind(config: AudioLlmConfig, wav_bytes: bytes) -> Dict[str, 
                 },
                 {
                     "type": "text",
-                    "text": "请听写这段音频中说话者实际读出的汉字与带声调数字拼音，按 JSON 格式返回。",
+                    "text": '听写实际读音并只返回JSON：{"v":true,"t":"...","p":["..."]}',
                 },
             ],
         },
     ]
-    raw_text = _post_chat_completions_sse(config, messages)
+    raw_text = _post_chat_completions_sse(config, messages, timeout_s=config.timeout_s)
     try:
         parsed = _extract_json_object(raw_text)
     except Exception as exc:
@@ -144,7 +165,7 @@ def call_audio_llm_blind(config: AudioLlmConfig, wav_bytes: bytes) -> Dict[str, 
             "heard_text": "",
             "heard_pinyin": [],
         }
-    return parsed
+    return _normalize_blind_payload(parsed)
 
 
 def call_audio_llm_anchored(

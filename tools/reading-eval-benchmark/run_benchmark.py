@@ -72,6 +72,24 @@ def _percentile(values: List[float], p: float) -> Optional[float]:
     return round(s[idx], 1)
 
 
+def _calc_latency_stats(values: List[float]) -> Dict[str, Any]:
+    if not values:
+        return {"n": 0, "p50_ms": None, "p95_ms": None, "max_ms": None, "gt_3000": "0/0", "gt_3500": "0/0", "gt_5000": "0/0"}
+    n = len(values)
+    c3000 = sum(1 for v in values if v > 3000.0)
+    c3500 = sum(1 for v in values if v > 3500.0)
+    c5000 = sum(1 for v in values if v > 5000.0)
+    return {
+        "n": n,
+        "p50_ms": _percentile(values, 0.5),
+        "p95_ms": _percentile(values, 0.95),
+        "max_ms": round(max(values), 1),
+        "gt_3000": f"{c3000}/{n} ({round(c3000 * 100 / n, 1)}%)",
+        "gt_3500": f"{c3500}/{n} ({round(c3500 * 100 / n, 1)}%)",
+        "gt_5000": f"{c5000}/{n} ({round(c5000 * 100 / n, 1)}%)",
+    }
+
+
 def run_single_case(
     case: Dict[str, Any],
     audio_dir: Path,
@@ -84,6 +102,7 @@ def run_single_case(
     trim_pad_ms: int,
     dry_run: bool,
     llm_repeat: int = 1,
+    interval_ms: int = 0,
 ) -> Dict[str, Any]:
     case_id = case["id"]
     audio_file = find_audio_file(audio_dir, case_id)
@@ -368,7 +387,9 @@ def run_single_case(
             group_results["B-Blind"] = {"status": "dry_run", "model": llm_cfg.model, "repeat": llm_repeat}
         else:
             runs: List[Dict[str, Any]] = []
-            for _ in range(max(1, llm_repeat)):
+            for rep_idx in range(max(1, llm_repeat)):
+                if interval_ms > 0 and rep_idx > 0:
+                    time.sleep(interval_ms / 1000.0)
                 t0 = time.perf_counter()
                 try:
                     llm_resp = call_audio_llm_blind(llm_cfg, trimmed_bytes)
@@ -417,13 +438,21 @@ def run_single_case(
                             "error": str(exc),
                         }
                     )
-            first = runs[0]
-            if len(runs) > 1 and all(r.get("status") == "ok" for r in runs):
-                first = dict(first)
+            first = dict(runs[0])
+            if len(runs) > 1:
                 first["runs"] = runs
-                strict_vals = [r["strict_tone_pass"] for r in runs]
-                first["consistent_strict"] = len(set(strict_vals)) == 1
                 first["repeat_count"] = len(runs)
+                if all(r.get("status") == "ok" for r in runs):
+                    strict_vals = [r["strict_tone_pass"] for r in runs]
+                    lax_vals = [r["lax_tone_pass"] for r in runs]
+                    nasal_vals = [r["lax_nasal_strict_tone_pass"] for r in runs]
+                    first["consistent_strict"] = len(set(strict_vals)) == 1
+                    first["consistent_lax"] = len(set(lax_vals)) == 1
+                    first["consistent_lax_nasal_strict_tone"] = len(set(nasal_vals)) == 1
+                else:
+                    first["consistent_strict"] = False
+                    first["consistent_lax"] = False
+                    first["consistent_lax_nasal_strict_tone"] = False
             group_results["B-Blind"] = first
 
     # B-Anchored（可选对照组）：量化喂给模型目标词导致的放水率
@@ -501,11 +530,27 @@ def summarize_results(records: List[Dict[str, Any]], groups: List[str]) -> Dict[
     evaluated = [r for r in records if r["status"] == "evaluated"]
 
     for g in groups:
-        latencies = [
-            float(r["groups"][g]["latency_ms"])
-            for r in evaluated
-            if g in r["groups"] and isinstance(r["groups"][g].get("latency_ms"), (int, float)) and r["groups"][g]["latency_ms"] > 0
-        ]
+        latencies: List[float] = []
+        latencies_by_type: Dict[str, List[float]] = {"character": [], "word": [], "sentence": []}
+        for r in evaluated:
+            p = r["groups"].get(g)
+            if not p:
+                continue
+            t = r.get("targetType", "")
+            runs = p.get("runs")
+            if isinstance(runs, list) and runs:
+                for run in runs:
+                    ms = run.get("latency_ms")
+                    if isinstance(ms, (int, float)) and ms > 0:
+                        latencies.append(float(ms))
+                        if t in latencies_by_type:
+                            latencies_by_type[t].append(float(ms))
+            else:
+                ms = p.get("latency_ms")
+                if isinstance(ms, (int, float)) and ms > 0:
+                    latencies.append(float(ms))
+                    if t in latencies_by_type:
+                        latencies_by_type[t].append(float(ms))
 
         policies = ["strict_tone", "lax_tone", "lax_nasal_strict_tone"] if g in ("A", "B-Blind") else ["default"]
         policy_stats: Dict[str, Any] = {}
@@ -527,9 +572,14 @@ def summarize_results(records: List[Dict[str, Any]], groups: List[str]) -> Dict[
                 if passed is None:
                     continue
 
-                if "consistent_strict" in payload:
+                c_key = (
+                    "consistent_lax"
+                    if pol == "lax_tone"
+                    else ("consistent_lax_nasal_strict_tone" if pol == "lax_nasal_strict_tone" else "consistent_strict")
+                )
+                if c_key in payload:
                     consistent_total += 1
-                    if payload["consistent_strict"]:
+                    if payload[c_key]:
                         consistent_ok += 1
 
                 grp = r["group"]
@@ -603,7 +653,9 @@ def summarize_results(records: List[Dict[str, Any]], groups: List[str]) -> Dict[
             "threshold_sweep": threshold_sweep,
             "p50_ms": _percentile(latencies, 0.5),
             "p95_ms": _percentile(latencies, 0.95),
+            "max_ms": round(max(latencies), 1) if latencies else None,
             "avg_ms": round(statistics.mean(latencies), 1) if latencies else None,
+            "by_type_latency": {t: _calc_latency_stats(vals) for t, vals in latencies_by_type.items()},
         }
     return summary
 
@@ -613,6 +665,7 @@ def write_markdown_report(
     records: List[Dict[str, Any]],
     summary: Dict[str, Any],
     groups: List[str],
+    llm_model: str = "",
 ) -> None:
     evaluated = [r for r in records if r["status"] == "evaluated"]
     missing = [r for r in records if r["status"] == "missing_audio"]
@@ -621,7 +674,8 @@ def write_markdown_report(
         "# 柠檬认字评分系统盲测对比报告",
         "",
         f"- 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
-        f"- 用例总数：{len(records)} | 已匹配音频评测：{len(evaluated)} | 缺少录音跳过：{len(missing)}",
+        f"- 用例总数：{len(records)} | 已匹配音频评测：{len(evaluated)} | 缺少录音跳过：{len(missing)}" + (f" | 音频模型：`{llm_model}`" if llm_model else ""),
+        f"- P50/P95 计算口径：样本排序后按 `round((n - 1) * p)` 取最近索引（含 repeat 全部有效请求）",
         "",
         "## 1. 各方案独立分维度量化指标（G1~G5 严格隔离，绝不混算）",
         "",
@@ -638,7 +692,20 @@ def write_markdown_report(
                 f"{ps['non_tone_TNR']} | {lat} | {ps['consistency']} |"
             )
 
-    lines.extend(["", "## 2. SOE 廉价组阈值扫描（纯 G1 vs G3+G4漏+G5，含现网 60/50/30 基线）", ""])
+    lines.extend(["", "## 2. 分题型延迟分布（含超时阈值比例，含全部 repeat 请求）", ""])
+    lines.append("| 对照组 | 题型 | 请求数 | P50 (ms) | P95 (ms) | Max (ms) | >3.0s 占比 | >3.5s 占比 | >5.0s 占比 |")
+    lines.append("| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |")
+    for g in groups:
+        by_t = summary.get(g, {}).get("by_type_latency", {})
+        for t in ("character", "word", "sentence"):
+            st = by_t.get(t, {})
+            if st.get("n", 0) > 0:
+                lines.append(
+                    f"| {g} | {t} | {st['n']} | {st['p50_ms']} | {st['p95_ms']} | {st['max_ms']} | "
+                    f"{st['gt_3000']} | {st['gt_3500']} | {st['gt_5000']} |"
+                )
+
+    lines.extend(["", "## 3. SOE 廉价组阈值扫描（纯 G1 vs G3+G4漏+G5，含现网 60/50/30 基线）", ""])
     lines.append("| SOE 对照组 | 现网 60/50/30 | 统一 >= 60 | 统一 >= 50 | 统一 >= 40 |")
     lines.append("| :--- | :--- | :--- | :--- | :--- |")
     for g in ("S0", "S1", "S2", "S3"):
@@ -648,7 +715,7 @@ def write_markdown_report(
                 f"| {g} | {sw.get('现网60/50/30', 'N/A')} | {sw.get('统一>=60', 'N/A')} | {sw.get('统一>=50', 'N/A')} | {sw.get('统一>=40', 'N/A')} |"
             )
 
-    lines.extend(["", "## 3. 逐条样本明细（已评测样本）", ""])
+    lines.extend(["", "## 4. 逐条样本明细（已评测样本）", ""])
     header_cols = ["用例", "组别", "文本", "有效声/原长->裁剪ms"] + groups
     lines.append("| " + " | ".join(header_cols) + " |")
     lines.append("| " + " | ".join([":---"] * len(header_cols)) + " |")
@@ -670,7 +737,17 @@ def write_markdown_report(
                 s_mark = "S:PASS" if p.get("strict_tone_pass") else "S:FAIL"
                 l_mark = "L:PASS" if p.get("lax_tone_pass") else "L:FAIL"
                 n_mark = "N:PASS" if p.get("lax_nasal_strict_tone_pass") else "N:FAIL"
-                cols.append(f"{s_mark}/{l_mark}/{n_mark} 「{p.get('heard_text','')}」{p.get('heard_pinyin',[])}")
+                ms_txt = f" ({p.get('latency_ms', '-')}ms)" if not p.get("runs") else ""
+                run_txt = ""
+                if p.get("runs"):
+                    run_parts = [
+                        f"{'P' if r_.get('strict_tone_pass') else 'F'}:{r_.get('heard_pinyin', [])}@{r_.get('latency_ms', '-')}ms"
+                        if r_.get("status") == "ok"
+                        else f"ERR:{r_.get('latency_ms', '-')}ms"
+                        for r_ in p["runs"]
+                    ]
+                    run_txt = f" [runs: {'; '.join(run_parts)}]"
+                cols.append(f"{s_mark}/{l_mark}/{n_mark} 「{p.get('heard_text','')}」{p.get('heard_pinyin',[])}{ms_txt}{run_txt}")
             else:
                 cols.append(f"{'PASS' if p.get('passed') else 'FAIL'} 「{p.get('heard_text','')}」")
         lines.append("| " + " | ".join(cols) + " |")
@@ -741,6 +818,9 @@ def main() -> int:
     parser.add_argument("--case", default="", help="只运行指定用例 ID（逗号分隔）")
     parser.add_argument("--only-recorded", action="store_true", help="仅运行 audio/ 中已存在录音的用例")
     parser.add_argument("--repeat", type=int, default=1, help="B-Blind 对同一条音频重复请求次数（测试一致性）")
+    parser.add_argument("--model", default="", help="覆盖 AUDIO_LLM_MODEL（如 qwen3.5-omni-flash / qwen3-omni-flash）")
+    parser.add_argument("--timeout", type=int, default=20, help="Audio LLM 单次请求超时时间（秒）")
+    parser.add_argument("--interval-ms", type=int, default=0, help="repeat 循环间等待毫秒数（避开免费额度 RPM 限流）")
     parser.add_argument("--workers", type=int, default=3, help="并发数（建议 1~4 避免限流）")
     parser.add_argument("--dry-run", action="store_true", help="只做音频预处理与参数检查，不调用付费 API")
     args = parser.parse_args()
@@ -757,7 +837,8 @@ def main() -> int:
     llm_cfg = AudioLlmConfig(
         base_url=os.environ.get("AUDIO_LLM_BASE_URL", "https://dashscope.aliyuncs.com/compatible-mode/v1").strip(),
         api_key=os.environ.get("AUDIO_LLM_API_KEY", "").strip(),
-        model=os.environ.get("AUDIO_LLM_MODEL", "qwen-omni-turbo").strip(),
+        model=args.model.strip() or os.environ.get("AUDIO_LLM_MODEL", "qwen-omni-turbo").strip(),
+        timeout_s=max(5, args.timeout),
     )
 
     min_peak_dbfs = float(os.environ.get("AUDIO_MIN_PEAK_DBFS", "-38.0"))
@@ -803,6 +884,7 @@ def main() -> int:
                 trim_pad_ms,
                 args.dry_run,
                 args.repeat,
+                args.interval_ms,
             ): case["id"]
             for case in cases
         }
@@ -825,7 +907,7 @@ def main() -> int:
         encoding="utf-8",
     )
     write_csv_details(out_csv, ordered_records, groups)
-    write_markdown_report(out_md, ordered_records, summary, groups)
+    write_markdown_report(out_md, ordered_records, summary, groups, llm_model=llm_cfg.model)
 
     print(f"\n完成！已输出：\n- {out_md}\n- {out_csv}\n- {out_json}")
     return 0

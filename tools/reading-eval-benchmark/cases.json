@@ -209,6 +209,36 @@
       "focus": "全新句子正样本独立验证。",
       "expected": { "strictTonePass": true, "laxTonePass": true }
     },
+    {
+      "id": "G1-20",
+      "group": "G1",
+      "targetType": "sentence",
+      "targetText": "太阳公公出来了",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子按日常自然语速读“太阳公公出来了”（第四轮全新长句独立验证）。",
+      "focus": "全新长句正样本独立验证（含轻声“来/了”及连读）。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-21",
+      "group": "G1",
+      "targetType": "sentence",
+      "targetText": "草地上有两只小白兔",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子按日常自然语速读“草地上有两只小白兔”（第四轮全新长句独立验证）。",
+      "focus": "全新长句正样本独立验证（含三声连读“有两”自然变调）。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-22",
+      "group": "G1",
+      "targetType": "sentence",
+      "targetText": "妈妈带我去动物园看大象",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子按日常自然语速读“妈妈带我去动物园看大象”（9字+长句独立验证）。",
+      "focus": "全新较长句子正样本独立验证，检验 strict_tone / 选项 C 在真实长句上的表现。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
 
     {
       "id": "G2-01",
@@ -288,6 +318,26 @@
       "isConcatReadOnly": false,
       "recordingGuide": "目标“小猫吃鱼”，自然连贯地读成二声“小毛吃鱼”（mao1 -> mao2）。",
       "focus": "专测句内仅声调读错成另一常见词（猫->毛）时，ASR 是否被脑补击穿，及声调豁免的副作用。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-09",
+      "group": "G2",
+      "targetType": "sentence",
+      "targetText": "妈妈去买菜",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“妈妈去买菜”，故意把实义动词“买”（mai3）读成四声“卖”（mai4），读成“妈妈去卖菜”。",
+      "focus": "第四轮独立验证：句内实义字异调变成另一个字时（买→卖）的拦截与选项 C 局部重读表现。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-10",
+      "group": "G2",
+      "targetType": "sentence",
+      "targetText": "花儿真漂亮",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“花儿真漂亮”，故意把首字“花”（hua1）读成四声“画”（hua4），读成“画儿真漂亮”。",
+      "focus": "第四轮独立验证：句首实义字异调（花→画）在长句上下文中是否会被模型脑补放行。",
       "expected": { "strictTonePass": false, "laxTonePass": true }
     },
 
