@@ -23,10 +23,30 @@
    - 跑 `B-Blind`：填入支持音频输入的 OpenAI 兼容接口（如阿里百炼 `AUDIO_LLM_BASE_URL`、`AUDIO_LLM_API_KEY`、`AUDIO_LLM_MODEL`）。
    - 未填写某平台密钥时，对应对照组会自动跳过，不影响其它组执行。
 
-## 2. 准备录音文件
+## 2. 准备录音文件（推荐直接使用「平板网页提词录音板」）
 
-按 [TEST-CASES.md](TEST-CASES.md) 录制测试音频（建议用目标平板直接录音，确保麦克风物理特性一致），放入 `tools/reading-eval-benchmark/audio/`，文件名匹配用例 ID：
-- 例如 `G1-01.m4a`、`G1-01b.m4a`、`G3-01.wav` 等。
+### 方式一：平板网页提词录音板（免改名、免倒腾文件，强烈推荐）
+
+电脑终端启动提词录音板服务（二选一）：
+
+```bash
+# 做法 A（最稳）：平板用 USB 线连电脑后启动（会自动配置 adb reverse）
+python3 tools/reading-eval-benchmark/record_server.py
+# 然后在平板浏览器打开：http://localhost:8765
+
+# 做法 B（无线）：不插线，启用临时自签名 HTTPS
+python3 tools/reading-eval-benchmark/record_server.py --https
+# 然后在平板浏览器打开终端打印的 https://<电脑局域网IP>:8765（首次点“高级 -> 继续前往”授权麦克风）
+```
+
+打开网页后：
+- 默认聚焦**【核心 8 条】**（约 3 分钟录完即可跑第一轮数据），顶部可随时切换**【全部 47 条】**；
+- 屏幕上会大字显示目标内容、朗读指引与实时麦克风音量条；
+- 点【开始录音】→【结束并保存】后，自动转成 16kHz 16bit 单声道 WAV 并存为 `audio/<用例ID>.wav`，还支持当场回放和重录。
+
+### 方式二：平板自带录音机导入
+
+按 [TEST-CASES.md](TEST-CASES.md) 录制测试音频放入 `tools/reading-eval-benchmark/audio/`，文件名匹配用例 ID（支持 `.wav` / `.m4a` / `.mp3` / `.aac`，例如 `G1-01.m4a`、`G1-01b.m4a`）。
 - 不需要一次录全 47 条：程序会自动跳过缺失音频的用例，先录 `G1-01`、`G1-01b`、`G1-13`、`G3-01`、`G3-08` 等核心样本就能先跑出结果。
 
 ## 3. 运行命令

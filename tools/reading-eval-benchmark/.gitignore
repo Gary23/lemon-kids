@@ -9,3 +9,4 @@ results/*.csv
 results/*.md
 __pycache__/
 .cache_wav/
+.cache_cert/

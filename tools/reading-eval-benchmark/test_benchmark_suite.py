@@ -7,7 +7,10 @@ import math
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
+import urllib.request
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 SUITE_DIR = Path(__file__).resolve().parent
@@ -22,6 +25,7 @@ from evaluator_rules import (
     evaluate_soe_response,
     pinyin_for_text,
 )
+from record_server import CORE_CASE_IDS, make_handler
 from run_benchmark import summarize_results
 from tencent_clients import TencentCredentials, _strip_wav_header, build_tc3_headers
 
@@ -181,6 +185,50 @@ class BenchmarkSuiteTests(unittest.TestCase):
             report_text = reports[0].read_text(encoding="utf-8")
             self.assertIn("G1-01", report_text)
             self.assertIn("G5-01", report_text)
+
+    def test_record_server_upload_list_playback_delete(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            audio_dir = tmp_dir / "audio"
+            cache_dir = tmp_dir / "cache"
+            audio_dir.mkdir()
+            handler_cls = make_handler(SUITE_DIR / "cases.json", audio_dir, cache_dir)
+            server = ThreadingHTTPServer(("127.0.0.1", 0), handler_cls)
+            port = server.server_address[1]
+            t = threading.Thread(target=server.serve_forever, daemon=True)
+            t.start()
+            try:
+                base = f"http://127.0.0.1:{port}"
+                html = urllib.request.urlopen(f"{base}/").read().decode("utf-8")
+                self.assertIn("平板提词录音板", html)
+
+                cases_resp = json.loads(urllib.request.urlopen(f"{base}/api/cases").read().decode("utf-8"))
+                self.assertEqual(CORE_CASE_IDS, cases_resp["core_ids"])
+                self.assertEqual(47, len(cases_resp["cases"]))
+
+                wav_src = tmp_dir / "upload.wav"
+                write_wav_samples(wav_src, _sine_wave(350.0, 300, 12000))
+                req = urllib.request.Request(
+                    f"{base}/api/upload?id=G1-01",
+                    data=wav_src.read_bytes(),
+                    headers={"Content-Type": "audio/wav"},
+                    method="POST",
+                )
+                up_resp = json.loads(urllib.request.urlopen(req).read().decode("utf-8"))
+                self.assertEqual("G1-01", up_resp["id"])
+                self.assertTrue(up_resp["is_valid_speech"])
+                self.assertTrue((audio_dir / "G1-01.wav").exists())
+
+                audio_back = urllib.request.urlopen(f"{base}/api/audio?id=G1-01").read()
+                self.assertTrue(audio_back.startswith(b"RIFF"))
+
+                del_req = urllib.request.Request(f"{base}/api/audio?id=G1-01", method="DELETE")
+                del_resp = json.loads(urllib.request.urlopen(del_req).read().decode("utf-8"))
+                self.assertEqual("G1-01", del_resp["deleted"])
+                self.assertFalse((audio_dir / "G1-01.wav").exists())
+            finally:
+                server.shutdown()
+                server.server_close()
 
 
 if __name__ == "__main__":
