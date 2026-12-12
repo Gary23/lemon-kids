@@ -353,7 +353,12 @@ def evaluate_pinyin_alignment(
     """
     chars = chinese_chars(target_text)
     raw_tokens = _raw_pinyin_for_text(target_text)
-    heard_norm = [normalize_pinyin_token(str(p)) for p in heard_pinyin_list if str(p).strip()]
+    flat_heard: List[str] = []
+    for item in heard_pinyin_list:
+        for part in re.split(r"[\s,，]+", str(item).strip()):
+            if part:
+                flat_heard.append(part)
+    heard_norm = [normalize_pinyin_token(p) for p in flat_heard]
     heard_norm = [(b, t) for b, t in heard_norm if b]
 
     if not chars:

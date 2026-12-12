@@ -179,6 +179,9 @@ class BenchmarkSuiteTests(unittest.TestCase):
         self.assertFalse(nasal.strict_tone_pass)
         self.assertTrue(nasal.lax_nasal_strict_tone_pass)
 
+        # 9. 模型偶发将多个音节写在同一数组元素内（如 ["bu2 dui4"]）应正确拆词比对
+        self.assertTrue(evaluate_pinyin_alignment("不对", ["bu2 dui4"]).strict_tone_pass)
+
     def test_end_to_end_dry_run_with_synthetic_audio(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
