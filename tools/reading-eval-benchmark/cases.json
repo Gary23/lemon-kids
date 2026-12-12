@@ -1,6 +1,6 @@
 {
   "version": "1.0.0",
-  "description": "柠檬认字评分系统盲测标准数据集（47条）",
+  "description": "柠檬认字评分系统盲测标准数据集（55条，含第三轮变调与独立验证集）",
   "cases": [
     {
       "id": "G1-01",
@@ -147,6 +147,66 @@
       "isConcatReadOnly": false,
       "recordingGuide": "刻意模拟孩子慢半拍：开始录音后静音等 2 秒再读“袄”，读完再等 2 秒停止。",
       "focus": "量化验证首尾长静音下 S0（未裁剪）与 S1（裁剪后）的分数差异。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-14",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "水果",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子按日常自然口语读“水果”（前字自然变调为二声 shui2 guo3）。",
+      "focus": "验证真实儿童三声连读自然变调在 strict_tone 下不被误杀。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-15",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "小鸟",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然口语读“小鸟”（前字自然变调为 xiao2 niao3）。",
+      "focus": "验证三声连读变调稳定性。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-16",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "一个",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然读“一个”（口语通常读为 yi2 ge）。",
+      "focus": "验证“一”在四声前自然变调为二声。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-17",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "不对",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然读“不对”（口语通常读为 bu2 dui4）。",
+      "focus": "验证“不”在四声前自然变调为二声。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-18",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "大苹果",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然读“大苹果”（全新独立样本，不与旧集共享）。",
+      "focus": "新样本验证前后鼻音 in/ing 在 B-Blind 下的真实复现率。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-19",
+      "group": "G1",
+      "targetType": "sentence",
+      "targetText": "蓝蓝的天空",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然读“蓝蓝的天空”。",
+      "focus": "全新句子正样本独立验证。",
       "expected": { "strictTonePass": true, "laxTonePass": true }
     },
 
@@ -339,6 +399,26 @@
       "isConcatReadOnly": false,
       "recordingGuide": "目标“我们一起看花”，故意把句末“花”读成“瓜”。",
       "focus": "句末学习目标字读错是否能被准确抓出。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G3-12",
+      "group": "G3",
+      "targetType": "word",
+      "targetText": "金鱼",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“金鱼”（jin1 yu2），故意读成“鲸鱼”（jing1 yu2）。",
+      "focus": "新样本验证：检验若开启前后鼻音宽容，是否会误放过金→鲸这类实词错误。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G3-13",
+      "group": "G3",
+      "targetType": "word",
+      "targetText": "山羊",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“山羊”（shan1 yang2），故意清晰读成平舌“三羊”（san1 yang2）。",
+      "focus": "新样本验证：S1/S2/S3 对词内平翘舌错读的拦截能力。",
       "expected": { "strictTonePass": false, "laxTonePass": false }
     },
 

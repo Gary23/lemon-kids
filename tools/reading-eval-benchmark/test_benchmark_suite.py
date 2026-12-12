@@ -25,7 +25,7 @@ from evaluator_rules import (
     evaluate_soe_response,
     pinyin_for_text,
 )
-from record_server import CORE_CASE_IDS, ROUND2_CASE_IDS, make_handler
+from record_server import CORE_CASE_IDS, ROUND2_CASE_IDS, ROUND3_CASE_IDS, make_handler
 from run_benchmark import summarize_results
 from tencent_clients import TencentCredentials, _strip_wav_header, build_soe_websocket_url, build_tc3_headers
 
@@ -42,7 +42,7 @@ class BenchmarkSuiteTests(unittest.TestCase):
     def test_cases_json_schema_and_counts(self) -> None:
         data = json.loads((SUITE_DIR / "cases.json").read_text(encoding="utf-8"))
         cases = data["cases"]
-        self.assertEqual(47, len(cases))
+        self.assertEqual(55, len(cases))
         ids = [c["id"] for c in cases]
         self.assertEqual(len(ids), len(set(ids)))
         for c in cases:
@@ -103,7 +103,7 @@ class BenchmarkSuiteTests(unittest.TestCase):
         wl = json.loads(build_tencent_word_list_ref_text("衣服"))
         self.assertEqual([{"word": "衣", "pron": [["yi1"]]}, {"word": "服"}], wl["wordList"])
         self.assertEqual("ao3", build_pinyin_eval_ref_text("袄"))
-        self.assertEqual("chun1 tian1 lai2 le0", build_pinyin_eval_ref_text("春天来了"))
+        self.assertEqual("chun1 tian1 lai2 le1", build_pinyin_eval_ref_text("春天来了"))
 
     def test_soe_evaluation_reproduces_ao_failure_log(self) -> None:
         resp = {
@@ -167,6 +167,18 @@ class BenchmarkSuiteTests(unittest.TestCase):
         matched_yv = evaluate_pinyin_alignment("小猫吃鱼", ["xiao3", "mao1", "chi1", "yv2"])
         self.assertTrue(matched_yv.strict_tone_pass)
 
+        # 7. 普通话固有变调：三声连读变调（你好 ni2 hao3）、一/不变调（一个 yi2 ge4、不对 bu2 dui4）
+        self.assertTrue(evaluate_pinyin_alignment("你好", ["ni2", "hao3"]).strict_tone_pass)
+        self.assertTrue(evaluate_pinyin_alignment("水果", ["shui2", "guo3"]).strict_tone_pass)
+        self.assertTrue(evaluate_pinyin_alignment("一个", ["yi2", "ge4"]).strict_tone_pass)
+        self.assertTrue(evaluate_pinyin_alignment("一个", ["yi1", "ge4"]).strict_tone_pass)
+        self.assertTrue(evaluate_pinyin_alignment("不对", ["bu2", "dui4"]).strict_tone_pass)
+
+        # 8. 优先级铁律 & 前后鼻音开关隔离：默认 strict_tone 严格拦截 pin2!=ping2，不因字形绕过
+        nasal = evaluate_pinyin_alignment("红红的苹果", ["hong2", "hong2", "de5", "pin2", "guo3"])
+        self.assertFalse(nasal.strict_tone_pass)
+        self.assertTrue(nasal.lax_nasal_strict_tone_pass)
+
     def test_end_to_end_dry_run_with_synthetic_audio(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
@@ -222,7 +234,8 @@ class BenchmarkSuiteTests(unittest.TestCase):
                 cases_resp = json.loads(urllib.request.urlopen(f"{base}/api/cases").read().decode("utf-8"))
                 self.assertEqual(CORE_CASE_IDS, cases_resp["core_ids"])
                 self.assertEqual(ROUND2_CASE_IDS, cases_resp["round2_ids"])
-                self.assertEqual(47, len(cases_resp["cases"]))
+                self.assertEqual(ROUND3_CASE_IDS, cases_resp["round3_ids"])
+                self.assertEqual(55, len(cases_resp["cases"]))
 
                 custom_req = urllib.request.Request(
                     f"{base}/api/custom_cases",

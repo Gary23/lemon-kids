@@ -28,6 +28,7 @@ from audio_utils import AudioMetrics, analyze_and_trim_wav, ensure_standard_wav
 from evaluator_rules import (
     build_pinyin_eval_ref_text,
     build_tencent_word_list_ref_text,
+    chinese_chars,
     evaluate_pinyin_alignment,
     evaluate_soe_response,
     pinyin_for_text,
@@ -81,6 +82,7 @@ def run_single_case(
     min_speech_ms: int,
     trim_pad_ms: int,
     dry_run: bool,
+    llm_repeat: int = 1,
 ) -> Dict[str, Any]:
     case_id = case["id"]
     audio_file = find_audio_file(audio_dir, case_id)
@@ -122,10 +124,21 @@ def run_single_case(
         text_mode: int,
         work_mode: int,
         use_energy_gate: bool,
+        eval_target_type: Optional[str] = None,
     ) -> Dict[str, Any]:
+        req_params = {
+            "server_engine_type": "16k_zh",
+            "eval_mode": eval_mode,
+            "text_mode": text_mode,
+            "rec_mode": work_mode,
+            "score_coeff": 1.0,
+            "ref_text": ref_text,
+            "audio_bytes": len(wav_bytes),
+        }
         if use_energy_gate and not metrics.is_valid_speech:
             return {
                 "status": "intercepted_locally",
+                "request_params": req_params,
                 "passed_current_rule": False,
                 "passed_60": False,
                 "passed_50": False,
@@ -138,11 +151,7 @@ def run_single_case(
         if dry_run:
             return {
                 "status": "dry_run",
-                "eval_mode": eval_mode,
-                "text_mode": text_mode,
-                "work_mode": work_mode,
-                "ref_text": ref_text,
-                "audio_bytes": len(wav_bytes),
+                "request_params": req_params,
             }
         t0 = time.perf_counter()
         try:
@@ -157,9 +166,10 @@ def run_single_case(
                 server_type=1,
             )
             elapsed = round((time.perf_counter() - t0) * 1000, 1)
-            summary = evaluate_soe_response(resp, expected_text, target_type, eval_mode)
+            summary = evaluate_soe_response(resp, expected_text, eval_target_type or target_type, eval_mode)
             return {
                 "status": "ok",
+                "request_params": req_params,
                 "latency_ms": elapsed,
                 "passed_current_rule": summary.passed_current_rule,
                 "passed_60": summary.passed_threshold_60,
@@ -175,6 +185,7 @@ def run_single_case(
         except Exception as exc:
             return {
                 "status": "error",
+                "request_params": req_params,
                 "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
                 "error": str(exc),
             }
@@ -211,18 +222,66 @@ def run_single_case(
                 "S1", trimmed_bytes, s1_ref, target_text, eval_mode=1, text_mode=s1_text_mode, work_mode=1, use_energy_gate=True
             )
 
-    # S2: 廉价修正②（静音裁剪 + WorkMode=1 + EVAL_MODE=0 单字/词模式）
+    # S2: 廉价修正②（静音裁剪 + WorkMode=1 + EVAL_MODE=0 单字模式；词组逐字拆开分别跑 Mode 0）
     if "S2" in groups:
         if not tencent_creds.configured and not dry_run:
             group_results["S2"] = {"status": "skipped_no_key"}
         elif case.get("isConcatReadOnly") or target_type == "sentence":
             group_results["S2"] = {"status": "not_applicable", "reason": "EVAL_MODE=0 仅针对字/词验证"}
-        else:
-            s2_ref = target_text if target_type == "character" else build_tencent_word_list_ref_text(target_text)
-            s2_text_mode = 0 if target_type == "character" else 1
+        elif target_type == "character":
             group_results["S2"] = _run_soe_variant(
-                "S2", trimmed_bytes, s2_ref, target_text, eval_mode=0, text_mode=s2_text_mode, work_mode=1, use_energy_gate=True
+                "S2", trimmed_bytes, target_text, target_text, eval_mode=0, text_mode=0, work_mode=1, use_energy_gate=True
             )
+        else:
+            # 词语（如“衣服”“蓝天”）逐字拆开分别跑 Mode 0，每字各自用词门槛（50分）与标准扫描对比
+            chars = chinese_chars(target_text)
+            sub_results = [
+                _run_soe_variant(
+                    f"S2:{ch}", trimmed_bytes, ch, ch, eval_mode=0, text_mode=0, work_mode=1, use_energy_gate=True, eval_target_type="word"
+                )
+                for ch in chars
+            ]
+            if any(sr["status"] == "intercepted_locally" for sr in sub_results):
+                group_results["S2"] = sub_results[0]
+            elif any(sr["status"] == "dry_run" for sr in sub_results):
+                group_results["S2"] = {
+                    "status": "dry_run",
+                    "request_params": [sr.get("request_params") for sr in sub_results],
+                }
+            elif any(sr["status"] == "error" for sr in sub_results):
+                group_results["S2"] = {
+                    "status": "error",
+                    "request_params": [sr.get("request_params") for sr in sub_results],
+                    "latency_ms": round(sum(sr.get("latency_ms", 0.0) for sr in sub_results), 1),
+                    "error": "; ".join(sr.get("error", "") for sr in sub_results if sr.get("error")),
+                    "sub_results": sub_results,
+                }
+            else:
+                mins = [sr["min_pron"] for sr in sub_results if sr.get("min_pron") is not None]
+                avgs = [sr["avg_pron"] for sr in sub_results if sr.get("avg_pron") is not None]
+                all_words = []
+                wrong_idx = []
+                reasons_set = set()
+                for idx, sr in enumerate(sub_results):
+                    all_words.extend(sr.get("words") or [])
+                    if not sr.get("passed_current_rule"):
+                        wrong_idx.append(idx)
+                    reasons_set.update(sr.get("reasons") or [])
+                group_results["S2"] = {
+                    "status": "ok",
+                    "request_params": [sr.get("request_params") for sr in sub_results],
+                    "latency_ms": round(sum(sr.get("latency_ms", 0.0) for sr in sub_results), 1),
+                    "passed_current_rule": all(bool(sr.get("passed_current_rule")) for sr in sub_results),
+                    "passed_60": all(bool(sr.get("passed_60")) for sr in sub_results),
+                    "passed_50": all(bool(sr.get("passed_50")) for sr in sub_results),
+                    "passed_40": all(bool(sr.get("passed_40")) for sr in sub_results),
+                    "min_pron": round(min(mins), 2) if mins else None,
+                    "avg_pron": round(sum(avgs) / len(avgs), 2) if avgs else None,
+                    "wrong_indexes": wrong_idx,
+                    "reasons": sorted(reasons_set),
+                    "words": all_words,
+                    "sub_results": sub_results,
+                }
 
     # S3: 廉价修正③（静音裁剪 + WorkMode=1 + EVAL_MODE=8 中文拼音评测模式）
     if "S3" in groups:
@@ -282,7 +341,7 @@ def run_single_case(
                     "error": str(exc),
                 }
 
-    # B-Blind: 无锚定原生音频大模型盲听 + 确定性拼音比对
+    # B-Blind: 无锚定原生音频大模型盲听 + 确定性拼音比对（支持 --repeat 验证多次一致性）
     if "B-Blind" in groups:
         if not llm_cfg.configured and not dry_run:
             group_results["B-Blind"] = {"status": "skipped_no_key"}
@@ -293,54 +352,73 @@ def run_single_case(
                 "status": "intercepted_locally",
                 "strict_tone_pass": False,
                 "lax_tone_pass": False,
+                "lax_nasal_strict_tone_pass": False,
                 "heard_text": "",
                 "heard_pinyin": [],
                 "reasons": ["low_energy_or_silence"],
                 "latency_ms": 0.0,
             }
         elif dry_run:
-            group_results["B-Blind"] = {"status": "dry_run", "model": llm_cfg.model}
+            group_results["B-Blind"] = {"status": "dry_run", "model": llm_cfg.model, "repeat": llm_repeat}
         else:
-            t0 = time.perf_counter()
-            try:
-                llm_resp = call_audio_llm_blind(llm_cfg, trimmed_bytes)
-                elapsed = round((time.perf_counter() - t0) * 1000, 1)
-                valid_speech = bool(llm_resp.get("is_valid_speech"))
-                heard_py = llm_resp.get("heard_pinyin") or []
-                if not valid_speech:
-                    group_results["B-Blind"] = {
-                        "status": "ok",
-                        "latency_ms": elapsed,
-                        "heard_text": llm_resp.get("heard_text", ""),
-                        "heard_pinyin": [],
-                        "strict_tone_pass": False,
-                        "lax_tone_pass": False,
-                        "reasons": ["llm_invalid_speech"],
-                        "notes": llm_resp.get("notes", ""),
-                    }
-                else:
-                    align = evaluate_pinyin_alignment(target_text, heard_py)
-                    group_results["B-Blind"] = {
-                        "status": "ok",
-                        "latency_ms": elapsed,
-                        "heard_text": llm_resp.get("heard_text", ""),
-                        "heard_pinyin": heard_py,
-                        "clarity": llm_resp.get("clarity", ""),
-                        "strict_tone_pass": align.strict_tone_pass,
-                        "lax_tone_pass": align.lax_tone_pass,
-                        "mismatched_content": align.mismatched_content_chars,
-                        "tone_mismatches": align.tone_mismatch_chars,
-                        "omitted_function": align.omitted_function_chars,
-                        "omitted_content": align.omitted_content_chars,
-                        "reasons": align.failure_reasons,
-                        "notes": llm_resp.get("notes", ""),
-                    }
-            except Exception as exc:
-                group_results["B-Blind"] = {
-                    "status": "error",
-                    "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
-                    "error": str(exc),
-                }
+            runs: List[Dict[str, Any]] = []
+            for _ in range(max(1, llm_repeat)):
+                t0 = time.perf_counter()
+                try:
+                    llm_resp = call_audio_llm_blind(llm_cfg, trimmed_bytes)
+                    elapsed = round((time.perf_counter() - t0) * 1000, 1)
+                    valid_speech = bool(llm_resp.get("is_valid_speech"))
+                    heard_py = llm_resp.get("heard_pinyin") or []
+                    if not valid_speech:
+                        runs.append(
+                            {
+                                "status": "ok",
+                                "latency_ms": elapsed,
+                                "heard_text": llm_resp.get("heard_text", ""),
+                                "heard_pinyin": [],
+                                "strict_tone_pass": False,
+                                "lax_tone_pass": False,
+                                "lax_nasal_strict_tone_pass": False,
+                                "reasons": ["llm_invalid_speech"],
+                                "notes": llm_resp.get("notes", ""),
+                            }
+                        )
+                    else:
+                        align = evaluate_pinyin_alignment(target_text, heard_py)
+                        runs.append(
+                            {
+                                "status": "ok",
+                                "latency_ms": elapsed,
+                                "heard_text": llm_resp.get("heard_text", ""),
+                                "heard_pinyin": heard_py,
+                                "clarity": llm_resp.get("clarity", ""),
+                                "strict_tone_pass": align.strict_tone_pass,
+                                "lax_tone_pass": align.lax_tone_pass,
+                                "lax_nasal_strict_tone_pass": align.lax_nasal_strict_tone_pass,
+                                "mismatched_content": align.mismatched_content_chars,
+                                "tone_mismatches": align.tone_mismatch_chars,
+                                "omitted_function": align.omitted_function_chars,
+                                "omitted_content": align.omitted_content_chars,
+                                "reasons": align.failure_reasons,
+                                "notes": llm_resp.get("notes", ""),
+                            }
+                        )
+                except Exception as exc:
+                    runs.append(
+                        {
+                            "status": "error",
+                            "latency_ms": round((time.perf_counter() - t0) * 1000, 1),
+                            "error": str(exc),
+                        }
+                    )
+            first = runs[0]
+            if len(runs) > 1 and all(r.get("status") == "ok" for r in runs):
+                first = dict(first)
+                first["runs"] = runs
+                strict_vals = [r["strict_tone_pass"] for r in runs]
+                first["consistent_strict"] = len(set(strict_vals)) == 1
+                first["repeat_count"] = len(runs)
+            group_results["B-Blind"] = first
 
     # B-Anchored（可选对照组）：量化喂给模型目标词导致的放水率
     if "B-Anchored" in groups:
@@ -398,10 +476,18 @@ def _extract_pass_flag(group_name: str, payload: Dict[str, Any], policy: str) ->
     if group_name in ("S0", "S1", "S2", "S3"):
         return bool(payload.get("passed_current_rule"))
     if group_name in ("A", "B-Blind"):
-        return bool(payload.get("strict_tone_pass" if policy == "strict_tone" else "lax_tone_pass"))
+        if policy == "strict_tone":
+            return bool(payload.get("strict_tone_pass"))
+        if policy == "lax_nasal_strict_tone":
+            return bool(payload.get("lax_nasal_strict_tone_pass"))
+        return bool(payload.get("lax_tone_pass"))
     if group_name == "B-Anchored":
         return bool(payload.get("passed"))
     return None
+
+
+def _fmt_ratio(num: int, den: int) -> str:
+    return f"{num}/{den} ({round(num * 100 / den, 1)}%)" if den else "N/A"
 
 
 def summarize_results(records: List[Dict[str, Any]], groups: List[str]) -> Dict[str, Any]:
@@ -415,14 +501,17 @@ def summarize_results(records: List[Dict[str, Any]], groups: List[str]) -> Dict[
             if g in r["groups"] and isinstance(r["groups"][g].get("latency_ms"), (int, float)) and r["groups"][g]["latency_ms"] > 0
         ]
 
-        # 对每个组按严格声调 / 豁免声调分别计算指标
-        policies = ["strict_tone", "lax_tone"] if g in ("A", "B-Blind") else ["default"]
+        policies = ["strict_tone", "lax_tone", "lax_nasal_strict_tone"] if g in ("A", "B-Blind") else ["default"]
         policy_stats: Dict[str, Any] = {}
         for pol in policies:
-            tp_total = tp_pass = 0
-            tn_total = tn_reject = 0
+            # 严格分拆 6 个互不污染的独立维度
+            g1_total = g1_pass = 0
             g2_total = g2_reject = 0
+            g3_total = g3_reject = 0
+            g4_omit_total = g4_omit_reject = 0
             g4_weak_total = g4_weak_pass = 0
+            g5_total = g5_reject = 0
+            consistent_total = consistent_ok = 0
 
             for r in evaluated:
                 payload = r["groups"].get(g)
@@ -432,73 +521,75 @@ def summarize_results(records: List[Dict[str, Any]], groups: List[str]) -> Dict[
                 if passed is None:
                     continue
 
-                exp = r["expected"]
-                expect_pass = exp["strictTonePass"] if pol == "strict_tone" else exp["laxTonePass"]
+                if "consistent_strict" in payload:
+                    consistent_total += 1
+                    if payload["consistent_strict"]:
+                        consistent_ok += 1
 
-                if r["group"] in ("G1", "CUSTOM"):
-                    tp_total += 1
-                    if passed:
-                        tp_pass += 1
-                elif r["group"] == "G2":
+                grp = r["group"]
+                exp = r["expected"]
+                if grp in ("G1", "CUSTOM"):
+                    if exp["laxTonePass"]:
+                        g1_total += 1
+                        if passed:
+                            g1_pass += 1
+                elif grp == "G2":
                     g2_total += 1
                     if not passed:
                         g2_reject += 1
-                    # 统计到总错/对指标
-                    if expect_pass:
-                        tp_total += 1
-                        if passed:
-                            tp_pass += 1
-                    else:
-                        tn_total += 1
-                        if not passed:
-                            tn_reject += 1
-                elif r["group"] in ("G3", "G5"):
-                    tn_total += 1
+                elif grp == "G3":
+                    g3_total += 1
                     if not passed:
-                        tn_reject += 1
-                elif r["group"] == "G4":
-                    if expect_pass:
+                        g3_reject += 1
+                elif grp == "G4":
+                    if exp["laxTonePass"]:
                         g4_weak_total += 1
                         if passed:
                             g4_weak_pass += 1
-                        tp_total += 1
-                        if passed:
-                            tp_pass += 1
                     else:
-                        tn_total += 1
+                        g4_omit_total += 1
                         if not passed:
-                            tn_reject += 1
+                            g4_omit_reject += 1
+                elif grp == "G5":
+                    g5_total += 1
+                    if not passed:
+                        g5_reject += 1
+
+            non_tone_neg_total = g3_total + g4_omit_total + g5_total
+            non_tone_neg_reject = g3_reject + g4_omit_reject + g5_reject
 
             policy_stats[pol] = {
-                "G1_TPR": f"{tp_pass}/{tp_total} ({round(tp_pass*100/tp_total, 1)}%)" if tp_total else "N/A",
-                "G3_G4_G5_TNR": f"{tn_reject}/{tn_total} ({round(tn_reject*100/tn_total, 1)}%)" if tn_total else "N/A",
-                "G2_tone_reject": f"{g2_reject}/{g2_total}" if g2_total else "N/A",
-                "G4_weak_func_pass": f"{g4_weak_pass}/{g4_weak_total}" if g4_weak_total else "N/A",
-                "tp_rate_num": round(tp_pass * 100 / tp_total, 1) if tp_total else None,
-                "tn_rate_num": round(tn_reject * 100 / tn_total, 1) if tn_total else None,
+                "G1_TPR": _fmt_ratio(g1_pass, g1_total),
+                "G2_tone_reject": _fmt_ratio(g2_reject, g2_total),
+                "G3_wrong_reject": _fmt_ratio(g3_reject, g3_total),
+                "G4_omit_reject": _fmt_ratio(g4_omit_reject, g4_omit_total),
+                "G4_weak_pass": _fmt_ratio(g4_weak_pass, g4_weak_total),
+                "G5_invalid_reject": _fmt_ratio(g5_reject, g5_total),
+                "non_tone_TNR": _fmt_ratio(non_tone_neg_reject, non_tone_neg_total),
+                "consistency": _fmt_ratio(consistent_ok, consistent_total) if consistent_total else "N/A",
             }
 
-        # 如果是 SOE 组，额外统计 60/50/40 分数线表现
+        # SOE 统一阈值扫描（仅按纯 G1 正样本与 G3+G4漏+G5 纯非声调负样本扫，不混入 G2）
         threshold_sweep: Dict[str, str] = {}
         if g in ("S0", "S1", "S2", "S3"):
-            for th in ("60", "50", "40"):
-                key = f"passed_{th}"
-                g1_c = g1_ok = g3_c = g3_bad = 0
+            for label, key in [("现网60/50/30", "passed_current_rule"), ("统一>=60", "passed_60"), ("统一>=50", "passed_50"), ("统一>=40", "passed_40")]:
+                g1_c = g1_ok = neg_c = neg_bad = 0
                 for r in evaluated:
                     p = r["groups"].get(g)
                     if not p or p.get("status") not in ("ok", "intercepted_locally"):
                         continue
                     ok = bool(p.get(key))
-                    if r["group"] in ("G1", "CUSTOM"):
+                    grp = r["group"]
+                    if grp in ("G1", "CUSTOM"):
                         g1_c += 1
                         if ok:
                             g1_ok += 1
-                    elif r["group"] in ("G3", "G5"):
-                        g3_c += 1
+                    elif grp in ("G3", "G5") or (grp == "G4" and not r["expected"]["laxTonePass"]):
+                        neg_c += 1
                         if not ok:
-                            g3_bad += 1
-                threshold_sweep[f">={th}"] = (
-                    f"TPR {g1_ok}/{g1_c} | TNR {g3_bad}/{g3_c}" if (g1_c or g3_c) else "N/A"
+                            neg_bad += 1
+                threshold_sweep[label] = (
+                    f"G1:{g1_ok}/{g1_c} | 非声调拦截:{neg_bad}/{neg_c}" if (g1_c or neg_c) else "N/A"
                 )
 
         summary[g] = {
@@ -526,26 +617,30 @@ def write_markdown_report(
         f"- 生成时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
         f"- 用例总数：{len(records)} | 已匹配音频评测：{len(evaluated)} | 缺少录音跳过：{len(missing)}",
         "",
-        "## 1. 各方案核心量化指标汇总",
+        "## 1. 各方案独立分维度量化指标（G1~G5 严格隔离，绝不混算）",
         "",
-        "| 对照组 | 策略口径 | 正样本通过率 (TPR) | 错读/无效拦截率 (TNR) | G2 异调拦截 | G4 虚词弱读保留 | P50 / P95 耗时(ms) |",
-        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
+        "| 对照组 | 策略口径 | G1 正样本通过 | G2 异调拦截 | G3 错读拦截 | G4 漏实义拦截 | G4 弱虚词保留 | G5 静音/无效拦截 | 综合非声调拦截 (G3+G4漏+G5) | P50 / P95 耗时(ms) | 一致性 |",
+        "| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |",
     ]
     for g in groups:
         s = summary.get(g, {})
         lat = f"{s.get('p50_ms') or '-'} / {s.get('p95_ms') or '-'}"
         for pol, ps in s.get("policies", {}).items():
             lines.append(
-                f"| {g} | {pol} | {ps['G1_TPR']} | {ps['G3_G4_G5_TNR']} | {ps['G2_tone_reject']} | {ps['G4_weak_func_pass']} | {lat} |"
+                f"| {g} | {pol} | {ps['G1_TPR']} | {ps['G2_tone_reject']} | {ps['G3_wrong_reject']} | "
+                f"{ps['G4_omit_reject']} | {ps['G4_weak_pass']} | {ps['G5_invalid_reject']} | "
+                f"{ps['non_tone_TNR']} | {lat} | {ps['consistency']} |"
             )
 
-    lines.extend(["", "## 2. SOE 廉价组统一分数线扫描（仅作对照参考）", ""])
-    lines.append("| SOE 对照组 | 阈值 >= 60 | 阈值 >= 50 | 阈值 >= 40 |")
-    lines.append("| :--- | :--- | :--- | :--- |")
+    lines.extend(["", "## 2. SOE 廉价组阈值扫描（纯 G1 vs G3+G4漏+G5，含现网 60/50/30 基线）", ""])
+    lines.append("| SOE 对照组 | 现网 60/50/30 | 统一 >= 60 | 统一 >= 50 | 统一 >= 40 |")
+    lines.append("| :--- | :--- | :--- | :--- | :--- |")
     for g in ("S0", "S1", "S2", "S3"):
         if g in summary:
             sw = summary[g].get("threshold_sweep", {})
-            lines.append(f"| {g} | {sw.get('>=60', 'N/A')} | {sw.get('>=50', 'N/A')} | {sw.get('>=40', 'N/A')} |")
+            lines.append(
+                f"| {g} | {sw.get('现网60/50/30', 'N/A')} | {sw.get('统一>=60', 'N/A')} | {sw.get('统一>=50', 'N/A')} | {sw.get('统一>=40', 'N/A')} |"
+            )
 
     lines.extend(["", "## 3. 逐条样本明细（已评测样本）", ""])
     header_cols = ["用例", "组别", "文本", "有效声/原长->裁剪ms"] + groups
@@ -561,14 +656,15 @@ def write_markdown_report(
             if st == "intercepted_locally":
                 cols.append("本地静音拦截(未过)")
             elif st != "ok":
-                cols.append(str(st))
+                cols.append(f"{st}: {p.get('error', '')[:40]}".rstrip(": "))
             elif g in ("S0", "S1", "S2", "S3"):
                 mark = "PASS" if p.get("passed_current_rule") else "FAIL"
                 cols.append(f"{mark} (min={p.get('min_pron')}, err={p.get('reasons')})")
             elif g in ("A", "B-Blind"):
                 s_mark = "S:PASS" if p.get("strict_tone_pass") else "S:FAIL"
                 l_mark = "L:PASS" if p.get("lax_tone_pass") else "L:FAIL"
-                cols.append(f"{s_mark}/{l_mark} 「{p.get('heard_text','')}」{p.get('heard_pinyin',[])}")
+                n_mark = "N:PASS" if p.get("lax_nasal_strict_tone_pass") else "N:FAIL"
+                cols.append(f"{s_mark}/{l_mark}/{n_mark} 「{p.get('heard_text','')}」{p.get('heard_pinyin',[])}")
             else:
                 cols.append(f"{'PASS' if p.get('passed') else 'FAIL'} 「{p.get('heard_text','')}」")
         lines.append("| " + " | ".join(cols) + " |")
@@ -637,6 +733,8 @@ def main() -> int:
         help="要运行的对照组，逗号分隔（支持 S0,S1,S2,S3,A,B-Blind,B-Anchored）",
     )
     parser.add_argument("--case", default="", help="只运行指定用例 ID（逗号分隔）")
+    parser.add_argument("--only-recorded", action="store_true", help="仅运行 audio/ 中已存在录音的用例")
+    parser.add_argument("--repeat", type=int, default=1, help="B-Blind 对同一条音频重复请求次数（测试一致性）")
     parser.add_argument("--workers", type=int, default=3, help="并发数（建议 1~4 避免限流）")
     parser.add_argument("--dry-run", action="store_true", help="只做音频预处理与参数检查，不调用付费 API")
     args = parser.parse_args()
@@ -674,13 +772,15 @@ def main() -> int:
         filter_ids = {x.strip() for x in args.case.split(",") if x.strip()}
         cases = [c for c in cases if c["id"] in filter_ids]
 
-    groups = [g.strip() for g in args.groups.split(",") if g.strip()]
     audio_dir = Path(args.audio_dir)
+    if args.only_recorded:
+        cases = [c for c in cases if find_audio_file(audio_dir, c["id"]) is not None]
+    groups = [g.strip() for g in args.groups.split(",") if g.strip()]
     cache_dir = BASE_DIR / ".cache_wav"
     results_dir = Path(args.results_dir)
     results_dir.mkdir(parents=True, exist_ok=True)
 
-    print(f"加载用例 {len(cases)} 条，运行对照组: {groups}，dry_run={args.dry_run}")
+    print(f"加载用例 {len(cases)} 条，运行对照组: {groups}，repeat={args.repeat}，dry_run={args.dry_run}")
     records_map: Dict[str, Dict[str, Any]] = {}
     with ThreadPoolExecutor(max_workers=max(1, args.workers)) as pool:
         future_map = {
@@ -696,6 +796,7 @@ def main() -> int:
                 min_speech_ms,
                 trim_pad_ms,
                 args.dry_run,
+                args.repeat,
             ): case["id"]
             for case in cases
         }

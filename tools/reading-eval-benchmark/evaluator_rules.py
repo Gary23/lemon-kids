@@ -88,7 +88,10 @@ def build_tencent_word_list_ref_text(text: str) -> str:
 
 
 def build_pinyin_eval_ref_text(text: str) -> str:
-    """为 SOE EvalMode=8（拼音评测）生成空格分隔的数字拼音参考文本（保留词句上下文轻声基音如 le）。"""
+    """
+    为 SOE EvalMode=8（拼音评测）生成空格分隔的 [1-4] 数字拼音参考文本。
+    实测表明 EvalMode=8 拒绝 0/5/无调并报 4103 OOV，因此将词境轻声基音统一补为 1 声（如 le1/de1/fu1）。
+    """
     chars = chinese_chars(text)
     raw_tokens = _raw_pinyin_for_text(text)
     parts: List[str] = []
@@ -99,8 +102,7 @@ def build_pinyin_eval_ref_text(text: str) -> str:
         elif t in ("1", "2", "3", "4"):
             parts.append(f"{b}{t}")
         else:
-            # 轻声 0 统一传不带调或 5/0 依语境保留正确基音（如 le 而非单字 liao）
-            parts.append(f"{b}0" if t == "0" else b)
+            parts.append(f"{b}1")
     return " ".join(parts)
 
 
@@ -282,10 +284,57 @@ def normalize_pinyin_token(raw: str) -> Tuple[str, str]:
     return base, tone
 
 
+def _allowed_tones_for_index(
+    target_norm: List[Tuple[str, str, str]], idx: int
+) -> set[str]:
+    """
+    依据普通话自然音变规则，返回第 idx 个汉字在严格声调模式下允许的声调集合：
+    1. 本调本身始终允许；
+    2. 连续三声（如“你好”ni3 hao3、“水果”shui3 guo3）：非末字的三声在三声前允许变读 2 声；
+    3. “一”(yi1) 在词句非末尾时，在 4 声前允许读 yi2，在 1/2/3 声前允许读 yi4；
+    4. “不”(bu4) 在词句非末尾且在 4 声前允许读 bu2。
+    """
+    ch, base, tone = target_norm[idx]
+    allowed = {tone} if tone else set()
+    if not allowed or tone == "0":
+        return {"0", "1", "2", "3", "4", "5", ""}
+
+    next_tone = target_norm[idx + 1][2] if idx + 1 < len(target_norm) else None
+    if tone == "3" and next_tone == "3":
+        allowed.add("2")
+    if ch == "一" and base == "yi" and next_tone is not None:
+        allowed.add("1")
+        if next_tone == "4":
+            allowed.add("2")
+        elif next_tone in ("1", "2", "3"):
+            allowed.add("4")
+    if ch == "不" and base == "bu" and next_tone is not None:
+        allowed.add("4")
+        if next_tone == "4":
+            allowed.add("2")
+    return allowed
+
+
+def _base_syllable_equal(tb: str, hb: str, allow_nasal_confusion: bool) -> bool:
+    if tb == hb:
+        return True
+    if not allow_nasal_confusion:
+        return False
+    # 仅针对显式开启的前后鼻音（in/ing, en/eng）宽容
+    pairs = [("ing", "in"), ("eng", "en")]
+    for a, b in pairs:
+        if (tb.endswith(a) and hb.endswith(b) and tb[:-len(a)] == hb[:-len(b)]) or (
+            tb.endswith(b) and hb.endswith(a) and tb[:-len(b)] == hb[:-len(a)]
+        ):
+            return True
+    return False
+
+
 @dataclass
 class PinyinMatchSummary:
     strict_tone_pass: bool
     lax_tone_pass: bool
+    lax_nasal_strict_tone_pass: bool
     mismatched_content_chars: List[Dict[str, Any]]
     tone_mismatch_chars: List[Dict[str, Any]]
     omitted_function_chars: List[str]
@@ -300,11 +349,7 @@ def evaluate_pinyin_alignment(
 ) -> PinyinMatchSummary:
     """
     使用动态规划把“实际听写出的拼音序列”与“目标汉字拼音序列”对齐。
-    明确区分：
-    - 异音节替换（读成别的字，零容忍）
-    - 实义字漏读（零容忍）
-    - 轻声虚词弱读省略（允许观测统计）
-    - 异调（strict_tone_pass 拦截，lax_tone_pass 豁免）
+    优先级铁律：声学听写出的 heard_pinyin 始终优先于字形 heard_text，绝不因文字猜中而绕过音节/声调检查。
     """
     chars = chinese_chars(target_text)
     raw_tokens = _raw_pinyin_for_text(target_text)
@@ -312,11 +357,12 @@ def evaluate_pinyin_alignment(
     heard_norm = [(b, t) for b, t in heard_norm if b]
 
     if not chars:
-        return PinyinMatchSummary(False, False, [], [], [], [], ["empty_target"])
+        return PinyinMatchSummary(False, False, False, [], [], [], [], ["empty_target"])
     if not heard_norm:
         return PinyinMatchSummary(
             strict_tone_pass=False,
             lax_tone_pass=False,
+            lax_nasal_strict_tone_pass=False,
             mismatched_content_chars=[],
             tone_mismatch_chars=[],
             omitted_function_chars=[],
@@ -329,107 +375,112 @@ def evaluate_pinyin_alignment(
         b, t = normalize_pinyin_token(tok)
         target_norm.append((ch, b, t or "0"))
 
-    n, m = len(target_norm), len(heard_norm)
-    # DP 对齐：代价函数优先对齐相同基音，其次同调，最后替换/删除/插入
-    INF = 10**6
-    dp = [[INF] * (m + 1) for _ in range(n + 1)]
-    back: List[List[Optional[str]]] = [[None] * (m + 1) for _ in range(n + 1)]
-    dp[0][0] = 0
-    for i in range(1, n + 1):
-        del_cost = 1 if (allow_function_char_omission and target_norm[i - 1][0] in WEAK_FUNCTION_CHARS) else 4
-        dp[i][0] = dp[i - 1][0] + del_cost
-        back[i][0] = "del"
-    for j in range(1, m + 1):
-        dp[0][j] = dp[0][j - 1] + 3
-        back[0][j] = "ins"
-
-    for i in range(1, n + 1):
-        ch, tb, tt = target_norm[i - 1]
-        del_cost = 1 if (allow_function_char_omission and ch in WEAK_FUNCTION_CHARS) else 4
+    def _run_dp(allow_nasal_confusion: bool) -> Tuple[bool, bool, List[Dict[str, Any]], List[Dict[str, Any]], List[str], List[str], List[str]]:
+        n, m = len(target_norm), len(heard_norm)
+        INF = 10**6
+        dp = [[INF] * (m + 1) for _ in range(n + 1)]
+        back: List[List[Optional[str]]] = [[None] * (m + 1) for _ in range(n + 1)]
+        dp[0][0] = 0
+        for i in range(1, n + 1):
+            del_cost = 1 if (allow_function_char_omission and target_norm[i - 1][0] in WEAK_FUNCTION_CHARS) else 4
+            dp[i][0] = dp[i - 1][0] + del_cost
+            back[i][0] = "del"
         for j in range(1, m + 1):
-            hb, ht = heard_norm[j - 1]
-            if tb == hb:
-                sub_cost = 0 if (tt == ht or tt == "0" or ht == "0" or not ht) else 1
+            dp[0][j] = dp[0][j - 1] + 3
+            back[0][j] = "ins"
+
+        for i in range(1, n + 1):
+            ch, tb, tt = target_norm[i - 1]
+            allowed_tones = _allowed_tones_for_index(target_norm, i - 1)
+            del_cost = 1 if (allow_function_char_omission and ch in WEAK_FUNCTION_CHARS) else 4
+            for j in range(1, m + 1):
+                hb, ht = heard_norm[j - 1]
+                if _base_syllable_equal(tb, hb, allow_nasal_confusion):
+                    sub_cost = 0 if (tt == "0" or ht in ("", "0") or ht in allowed_tones) else 1
+                else:
+                    sub_cost = 5
+
+                best = dp[i - 1][j - 1] + sub_cost
+                op = "match"
+                if dp[i - 1][j] + del_cost < best:
+                    best = dp[i - 1][j] + del_cost
+                    op = "del"
+                if dp[i][j - 1] + 3 < best:
+                    best = dp[i][j - 1] + 3
+                    op = "ins"
+                dp[i][j] = best
+                back[i][j] = op
+
+        i, j = n, m
+        ops: List[Tuple[str, Optional[int], Optional[int]]] = []
+        while i > 0 or j > 0:
+            op = back[i][j]
+            if op == "match":
+                ops.append(("match", i - 1, j - 1))
+                i -= 1
+                j -= 1
+            elif op == "del":
+                ops.append(("del", i - 1, None))
+                i -= 1
             else:
-                sub_cost = 5
+                ops.append(("ins", None, j - 1))
+                j -= 1
+        ops.reverse()
 
-            best = dp[i - 1][j - 1] + sub_cost
-            op = "match"
-            if dp[i - 1][j] + del_cost < best:
-                best = dp[i - 1][j] + del_cost
-                op = "del"
-            if dp[i][j - 1] + 3 < best:
-                best = dp[i][j - 1] + 3
-                op = "ins"
-            dp[i][j] = best
-            back[i][j] = op
+        mismatched_content: List[Dict[str, Any]] = []
+        tone_mismatches: List[Dict[str, Any]] = []
+        omitted_func: List[str] = []
+        omitted_content: List[str] = []
+        extra_count = 0
 
-    # 回溯路径
-    i, j = n, m
-    ops: List[Tuple[str, Optional[int], Optional[int]]] = []
-    while i > 0 or j > 0:
-        op = back[i][j]
-        if op == "match":
-            ops.append(("match", i - 1, j - 1))
-            i -= 1
-            j -= 1
-        elif op == "del":
-            ops.append(("del", i - 1, None))
-            i -= 1
-        else:
-            ops.append(("ins", None, j - 1))
-            j -= 1
-    ops.reverse()
+        for op, ti, hj in ops:
+            if op == "match" and ti is not None and hj is not None:
+                ch, tb, tt = target_norm[ti]
+                hb, ht = heard_norm[hj]
+                allowed_tones = _allowed_tones_for_index(target_norm, ti)
+                if not _base_syllable_equal(tb, hb, allow_nasal_confusion):
+                    mismatched_content.append(
+                        {"index": ti, "char": ch, "expected": f"{tb}{tt}", "heard": f"{hb}{ht}"}
+                    )
+                elif tt not in ("", "0") and ht not in ("", "0") and ht not in allowed_tones:
+                    tone_mismatches.append(
+                        {"index": ti, "char": ch, "expected": f"{tb}{tt}", "heard": f"{hb}{ht}"}
+                    )
+            elif op == "del" and ti is not None:
+                ch = target_norm[ti][0]
+                if allow_function_char_omission and ch in WEAK_FUNCTION_CHARS:
+                    omitted_func.append(ch)
+                else:
+                    omitted_content.append(ch)
+            elif op == "ins":
+                extra_count += 1
 
-    mismatched_content: List[Dict[str, Any]] = []
-    tone_mismatches: List[Dict[str, Any]] = []
-    omitted_func: List[str] = []
-    omitted_content: List[str] = []
-    extra_count = 0
+        too_many_extras = extra_count > max(1, len(chars) // 3)
+        lax_pass = (not mismatched_content) and (not omitted_content) and (not too_many_extras)
+        strict_pass = lax_pass and (not tone_mismatches)
 
-    for op, ti, hj in ops:
-        if op == "match" and ti is not None and hj is not None:
-            ch, tb, tt = target_norm[ti]
-            hb, ht = heard_norm[hj]
-            if tb != hb:
-                mismatched_content.append(
-                    {"index": ti, "char": ch, "expected": f"{tb}{tt}", "heard": f"{hb}{ht}"}
-                )
-            elif tt not in ("", "0") and ht not in ("", "0") and tt != ht:
-                tone_mismatches.append(
-                    {"index": ti, "char": ch, "expected": f"{tb}{tt}", "heard": f"{hb}{ht}"}
-                )
-        elif op == "del" and ti is not None:
-            ch = target_norm[ti][0]
-            if allow_function_char_omission and ch in WEAK_FUNCTION_CHARS:
-                omitted_func.append(ch)
-            else:
-                omitted_content.append(ch)
-        elif op == "ins":
-            extra_count += 1
+        reasons: List[str] = []
+        if mismatched_content:
+            reasons.append("syllable_mismatch")
+        if omitted_content:
+            reasons.append("omitted_content_character")
+        if tone_mismatches:
+            reasons.append("tone_mismatch")
+        if too_many_extras:
+            reasons.append("extra_speech_inserted")
+        return strict_pass, lax_pass, mismatched_content, tone_mismatches, omitted_func, omitted_content, reasons
 
-    # 多读多余字超过 1 个时（如单字“袄”连乱读出一整句话）同样拒绝
-    too_many_extras = extra_count > max(1, len(chars) // 3)
-    lax_pass = (not mismatched_content) and (not omitted_content) and (not too_many_extras)
-    strict_pass = lax_pass and (not tone_mismatches)
-
-    reasons: List[str] = []
-    if mismatched_content:
-        reasons.append("syllable_mismatch")
-    if omitted_content:
-        reasons.append("omitted_content_character")
-    if tone_mismatches:
-        reasons.append("tone_mismatch")
-    if too_many_extras:
-        reasons.append("extra_speech_inserted")
+    strict_pass, lax_pass, mis_c, tone_m, om_f, om_c, reasons = _run_dp(allow_nasal_confusion=False)
+    lax_nasal_strict_tone, _, _, _, _, _, _ = _run_dp(allow_nasal_confusion=True)
 
     return PinyinMatchSummary(
         strict_tone_pass=strict_pass,
         lax_tone_pass=lax_pass,
-        mismatched_content_chars=mismatched_content,
-        tone_mismatch_chars=tone_mismatches,
-        omitted_function_chars=omitted_func,
-        omitted_content_chars=omitted_content,
+        lax_nasal_strict_tone_pass=lax_nasal_strict_tone,
+        mismatched_content_chars=mis_c,
+        tone_mismatch_chars=tone_m,
+        omitted_function_chars=om_f,
+        omitted_content_chars=om_c,
         failure_reasons=reasons,
     )
 
