@@ -33,11 +33,8 @@ def chinese_chars(text: str) -> List[str]:
 
 
 @lru_cache(maxsize=512)
-def pinyin_for_text(text: str) -> Tuple[Optional[str], ...]:
-    """
-    复用 cloud-functions/evaluate-reading 中的 pinyin-pro，
-    返回与文本中每个汉字一一对应的数字拼音（轻声以 None 表示，与生产一致）。
-    """
+def _raw_pinyin_for_text(text: str) -> Tuple[str, ...]:
+    """调用 pinyin-pro 按完整上下文获取每个汉字原始数字拼音（保留轻声的词境基音如 le0）。"""
     chars = chinese_chars(text)
     if not chars:
         return ()
@@ -52,11 +49,22 @@ def pinyin_for_text(text: str) -> Tuple[Optional[str], ...]:
     )
     out = subprocess.check_output(["node", "-e", js], text=True).strip()
     arr = json.loads(out)
-    tokens: List[Optional[str]] = []
+    tokens: List[str] = []
     for ch, raw in zip(text, arr):
         if not is_chinese_char(ch):
             continue
-        token = str(raw).strip().lower()
+        tokens.append(str(raw).strip().lower())
+    return tuple(tokens)
+
+
+@lru_cache(maxsize=512)
+def pinyin_for_text(text: str) -> Tuple[Optional[str], ...]:
+    """
+    复用 cloud-functions/evaluate-reading 中的 pinyin-pro，
+    返回与文本中每个汉字一一对应的数字拼音（轻声以 None 表示，与生产一致）。
+    """
+    tokens: List[Optional[str]] = []
+    for token in _raw_pinyin_for_text(text):
         if re.fullmatch(r"[a-zv]+0", token):
             tokens.append(None)
         elif re.fullmatch(r"[a-zv]+[1-4]", token):
@@ -266,12 +274,14 @@ def evaluate_soe_response(
 
 
 def normalize_pinyin_token(raw: str) -> Tuple[str, str]:
-    """将数字拼音拆分为 (base_syllable, tone)，如 'ao3' -> ('ao', '3')，'ao' -> ('ao', '')。"""
+    """将数字拼音拆分为 (base_syllable, tone)，并兼容 jv/qv/xv/yv 等 ü 写法。"""
     s = raw.strip().lower().replace("ü", "v").replace("u:", "v")
     m = re.fullmatch(r"([a-zv]+)([0-5]?)", s)
     if not m:
         return s, ""
-    return m.group(1), m.group(2)
+    base, tone = m.group(1), m.group(2)
+    base = re.sub(r"^([jqxy])v", r"\1u", base)
+    return base, tone
 
 
 @dataclass
@@ -299,7 +309,7 @@ def evaluate_pinyin_alignment(
     - 异调（strict_tone_pass 拦截，lax_tone_pass 豁免）
     """
     chars = chinese_chars(target_text)
-    target_tokens = pinyin_for_text(target_text)
+    raw_tokens = _raw_pinyin_for_text(target_text)
     heard_norm = [normalize_pinyin_token(str(p)) for p in heard_pinyin_list if str(p).strip()]
     heard_norm = [(b, t) for b, t in heard_norm if b]
 
@@ -317,14 +327,9 @@ def evaluate_pinyin_alignment(
         )
 
     target_norm: List[Tuple[str, str, str]] = []
-    for ch, tok in zip(chars, target_tokens):
-        if tok is None:
-            # 轻声字从 pinyin-pro 取无调基础音节用于比对
-            base = _base_pinyin_for_char(ch)
-            target_norm.append((ch, base, "0"))
-        else:
-            b, t = normalize_pinyin_token(tok)
-            target_norm.append((ch, b, t))
+    for ch, tok in zip(chars, raw_tokens):
+        b, t = normalize_pinyin_token(tok)
+        target_norm.append((ch, b, t or "0"))
 
     n, m = len(target_norm), len(heard_norm)
     # DP 对齐：代价函数优先对齐相同基音，其次同调，最后替换/删除/插入

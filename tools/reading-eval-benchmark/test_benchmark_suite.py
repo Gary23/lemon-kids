@@ -152,6 +152,14 @@ class BenchmarkSuiteTests(unittest.TestCase):
         self.assertFalse(content_omitted.lax_tone_pass)
         self.assertEqual(["天"], content_omitted.omitted_content_chars)
 
+        # 6. 上下文轻声(如“春天来了”中的“了”应识别为 le0 而非单字 liao3)与 yv/yu 写法兼容
+        matched_le = evaluate_pinyin_alignment("春天来了", ["chun1", "tian1", "lai2", "le5"])
+        self.assertTrue(matched_le.strict_tone_pass)
+        self.assertEqual([], matched_le.omitted_function_chars)
+
+        matched_yv = evaluate_pinyin_alignment("小猫吃鱼", ["xiao3", "mao1", "chi1", "yv2"])
+        self.assertTrue(matched_yv.strict_tone_pass)
+
     def test_end_to_end_dry_run_with_synthetic_audio(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
