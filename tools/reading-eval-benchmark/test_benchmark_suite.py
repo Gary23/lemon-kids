@@ -21,13 +21,21 @@ from audio_utils import analyze_and_trim_wav, write_wav_samples
 from evaluator_rules import (
     build_pinyin_eval_ref_text,
     build_tencent_word_list_ref_text,
+    evaluate_option_c_decision,
     evaluate_pinyin_alignment,
     evaluate_soe_response,
     normalize_pinyin_token,
     pinyin_for_text,
 )
 from llm_audio_client import _normalize_blind_payload
-from record_server import CORE_CASE_IDS, ROUND2_CASE_IDS, ROUND3_CASE_IDS, ROUND4_CASE_IDS, make_handler
+from record_server import (
+    CORE_CASE_IDS,
+    ROUND2_CASE_IDS,
+    ROUND3_CASE_IDS,
+    ROUND4_CASE_IDS,
+    ROUND5_CASE_IDS,
+    make_handler,
+)
 from run_benchmark import summarize_results
 from tencent_clients import TencentCredentials, _strip_wav_header, build_soe_websocket_url, build_tc3_headers
 
@@ -44,7 +52,7 @@ class BenchmarkSuiteTests(unittest.TestCase):
     def test_cases_json_schema_and_counts(self) -> None:
         data = json.loads((SUITE_DIR / "cases.json").read_text(encoding="utf-8"))
         cases = data["cases"]
-        self.assertEqual(60, len(cases))
+        self.assertEqual(66, len(cases))
         ids = [c["id"] for c in cases]
         self.assertEqual(len(ids), len(set(ids)))
         for c in cases:
@@ -197,6 +205,53 @@ class BenchmarkSuiteTests(unittest.TestCase):
         # 9. 模型偶发将多个音节写在同一数组元素内（如 ["bu2 dui4"]）应正确拆词比对
         self.assertTrue(evaluate_pinyin_alignment("不对", ["bu2 dui4"]).strict_tone_pass)
 
+    def test_erhua_rules_missing_tone_and_option_c_boundaries(self) -> None:
+        # 1. 儿化音三种形态（r2 / er5 / 合并 huar1）：读对“花”时全部 strict PASS
+        for heard in (
+            ["hua1", "r2", "zhen1", "piao4", "liang4"],
+            ["hua1", "er5", "zhen1", "piao4", "liang4"],
+            ["huar1", "zhen1", "piao4", "liang4"],
+        ):
+            res = evaluate_pinyin_alignment("花儿真漂亮", heard)
+            self.assertTrue(res.strict_tone_pass, f"expected strict pass for {heard}, got {res}")
+            self.assertEqual("PASS", evaluate_option_c_decision("sentence", res).action)
+
+        # 儿化音但“花”读成四声 hua4：三种形态均仅触发 tone_mismatch（不判漏实义字/异音节），选项 C 触发局部补读
+        for heard in (
+            ["hua4", "r2", "zhen1", "piao4", "liang4"],
+            ["hua4", "er5", "zhen1", "piao4", "liang4"],
+            ["huar4", "zhen1", "piao4", "liang4"],
+        ):
+            res = evaluate_pinyin_alignment("花儿真漂亮", heard)
+            self.assertFalse(res.strict_tone_pass)
+            self.assertTrue(res.lax_tone_pass)
+            self.assertEqual(["花"], [m["char"] for m in res.tone_mismatch_chars])
+            dec = evaluate_option_c_decision("sentence", res)
+            self.assertEqual("TRIGGER_WORD_RECHECK", dec.action)
+
+        # 2. 实义字无调（如 G1-22 实测出现过的 'qu'）绝不豁免，strict_tone 判存疑，选项 C 触发补读
+        missing_tone = evaluate_pinyin_alignment(
+            "妈妈带我去动物园看大象",
+            ["ma1", "ma5", "dai4", "wo3", "qu", "dong4", "wu4", "yuan2", "kan4", "da4", "xiang4"],
+        )
+        self.assertFalse(missing_tone.strict_tone_pass)
+        self.assertTrue(missing_tone.lax_tone_pass)
+        self.assertIn("missing_heard_tone", missing_tone.failure_reasons)
+        self.assertEqual(["去"], [m["char"] for m in missing_tone.tone_mismatch_chars])
+        self.assertEqual("TRIGGER_WORD_RECHECK", evaluate_option_c_decision("sentence", missing_tone).action)
+
+        # 3. 选项 C 边界：句子 2 处声调错配触发补读，3 处声调错配回落整句重读；词语 1 处直接拦截
+        two_tone_err = evaluate_pinyin_alignment("小猫吃鱼", ["xiao3", "mao2", "chi2", "yu2"])
+        self.assertEqual(2, len(two_tone_err.tone_mismatch_chars))
+        self.assertEqual("TRIGGER_WORD_RECHECK", evaluate_option_c_decision("sentence", two_tone_err).action)
+
+        three_tone_err = evaluate_pinyin_alignment("小猫吃鱼", ["xiao2", "mao2", "chi2", "yu2"])
+        self.assertEqual(3, len(three_tone_err.tone_mismatch_chars))
+        self.assertEqual("FAIL_RETRY_FULL", evaluate_option_c_decision("sentence", three_tone_err).action)
+
+        word_tone_err = evaluate_pinyin_alignment("买菜", ["mai4", "cai4"])
+        self.assertEqual("FAIL_RETRY_FULL", evaluate_option_c_decision("word", word_tone_err).action)
+
     def test_end_to_end_dry_run_with_synthetic_audio(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)
@@ -254,7 +309,8 @@ class BenchmarkSuiteTests(unittest.TestCase):
                 self.assertEqual(ROUND2_CASE_IDS, cases_resp["round2_ids"])
                 self.assertEqual(ROUND3_CASE_IDS, cases_resp["round3_ids"])
                 self.assertEqual(ROUND4_CASE_IDS, cases_resp["round4_ids"])
-                self.assertEqual(60, len(cases_resp["cases"]))
+                self.assertEqual(ROUND5_CASE_IDS, cases_resp["round5_ids"])
+                self.assertEqual(66, len(cases_resp["cases"]))
 
                 custom_req = urllib.request.Request(
                     f"{base}/api/custom_cases",

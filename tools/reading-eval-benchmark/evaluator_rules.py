@@ -286,7 +286,7 @@ _UNICODE_TONE_MARKS: Dict[str, Tuple[str, str]] = {
 
 
 def normalize_pinyin_token(raw: str) -> Tuple[str, str]:
-    """将数字拼音或声调符号拼音拆分为 (base_syllable, tone)，并兼容 jv/qv/xv/yv 等 ü 写法。"""
+    """将数字拼音或声调符号拼音拆分为 (base_syllable, tone)，并兼容 jv/qv/xv/yv 等 ü 写法与独立 r 儿化音。"""
     s = raw.strip().lower().replace("'", "").replace("ü", "v").replace("u:", "v")
     detected_tone = ""
     chars: List[str] = []
@@ -304,7 +304,39 @@ def normalize_pinyin_token(raw: str) -> Tuple[str, str]:
         return s_clean, detected_tone
     base, tone = m.group(1), (m.group(2) or detected_tone)
     base = re.sub(r"^([jqxy])v", r"\1u", base)
+    if base == "r":
+        base = "er"
     return base, tone
+
+
+def _expand_heard_pinyin_tokens(heard_pinyin_list: Iterable[str]) -> List[Tuple[str, str]]:
+    """
+    展开并归一化听写拼音序列：
+    1. 拆分单元素内空格/逗号拼接的拼音；
+    2. 兼容独立儿化标记 r/r2/r5 -> er；
+    3. 拆分合并式儿化音节（如 huar1 -> hua1 + er5, wanr2 -> wan2 + er5）。
+    """
+    expanded: List[Tuple[str, str]] = []
+    for item in heard_pinyin_list:
+        for part in re.split(r"[\s,，]+", str(item).strip()):
+            if not part:
+                continue
+            base, tone = normalize_pinyin_token(part)
+            if not base:
+                continue
+            # 标准普通话中除 er 外没有以 r 结尾的音节，长度 >= 3 且以 r 结尾视为合并儿化音节
+            if base != "er" and len(base) >= 3 and base.endswith("r"):
+                expanded.append((base[:-1], tone))
+                expanded.append(("er", "5"))
+            else:
+                expanded.append((base, tone))
+    return expanded
+
+
+def _is_erhua_char(target_norm: List[Tuple[str, str, str]], idx: int) -> bool:
+    """判断目标序列第 idx 位是否为词/句中非首字的儿化“儿”（如“花儿”）。"""
+    ch, base, _ = target_norm[idx]
+    return idx > 0 and ch == "儿" and base == "er"
 
 
 def _allowed_tones_for_index(
@@ -313,11 +345,15 @@ def _allowed_tones_for_index(
     """
     依据普通话自然音变规则，返回第 idx 个汉字在严格声调模式下允许的声调集合：
     1. 本调本身始终允许；
-    2. 连续三声（如“你好”ni3 hao3、“水果”shui3 guo3）：非末字的三声在三声前允许变读 2 声；
-    3. “一”(yi1) 在词句非末尾时，在 4 声前允许读 yi2，在 1/2/3 声前允许读 yi4；
-    4. “不”(bu4) 在词句非末尾且在 4 声前允许读 bu2。
+    2. 儿化后缀“儿”（非首字，如“花儿”）：允许轻声 0/5 或本调 2（以及无调标记）；
+    3. 连续三声（如“你好”ni3 hao3、“水果”shui3 guo3）：非末字的三声在三声前允许变读 2 声；
+    4. “一”(yi1) 在词句非末尾时，在 4 声前允许读 yi2，在 1/2/3 声前允许读 yi4；
+    5. “不”(bu4) 在词句非末尾且在 4 声前允许读 bu2。
     """
     ch, base, tone = target_norm[idx]
+    if _is_erhua_char(target_norm, idx):
+        return {"0", "2", "5", ""}
+
     allowed = {tone} if tone else set()
     if not allowed or tone == "0":
         return {"0", "1", "2", "3", "4", "5", ""}
@@ -376,13 +412,7 @@ def evaluate_pinyin_alignment(
     """
     chars = chinese_chars(target_text)
     raw_tokens = _raw_pinyin_for_text(target_text)
-    flat_heard: List[str] = []
-    for item in heard_pinyin_list:
-        for part in re.split(r"[\s,，]+", str(item).strip()):
-            if part:
-                flat_heard.append(part)
-    heard_norm = [normalize_pinyin_token(p) for p in flat_heard]
-    heard_norm = [(b, t) for b, t in heard_norm if b]
+    heard_norm = _expand_heard_pinyin_tokens(heard_pinyin_list)
 
     if not chars:
         return PinyinMatchSummary(False, False, False, [], [], [], [], ["empty_target"])
@@ -424,7 +454,7 @@ def evaluate_pinyin_alignment(
             for j in range(1, m + 1):
                 hb, ht = heard_norm[j - 1]
                 if _base_syllable_equal(tb, hb, allow_nasal_confusion):
-                    sub_cost = 0 if (tt == "0" or ht in ("", "0") or ht in allowed_tones) else 1
+                    sub_cost = 0 if (tt == "0" or ht in allowed_tones) else 1
                 else:
                     sub_cost = 5
 
@@ -457,6 +487,7 @@ def evaluate_pinyin_alignment(
 
         mismatched_content: List[Dict[str, Any]] = []
         tone_mismatches: List[Dict[str, Any]] = []
+        missing_tone_count = 0
         omitted_func: List[str] = []
         omitted_content: List[str] = []
         extra_count = 0
@@ -470,9 +501,17 @@ def evaluate_pinyin_alignment(
                     mismatched_content.append(
                         {"index": ti, "char": ch, "expected": f"{tb}{tt}", "heard": f"{hb}{ht}"}
                     )
-                elif tt not in ("", "0") and ht not in ("", "0") and ht not in allowed_tones:
+                elif tt not in ("", "0") and ht not in allowed_tones:
+                    if ht == "":
+                        missing_tone_count += 1
                     tone_mismatches.append(
-                        {"index": ti, "char": ch, "expected": f"{tb}{tt}", "heard": f"{hb}{ht}"}
+                        {
+                            "index": ti,
+                            "char": ch,
+                            "expected": f"{tb}{tt}",
+                            "heard": f"{hb}{ht}",
+                            "kind": "missing_tone" if ht == "" else "tone_mismatch",
+                        }
                     )
             elif op == "del" and ti is not None:
                 ch = target_norm[ti][0]
@@ -492,7 +531,9 @@ def evaluate_pinyin_alignment(
             reasons.append("syllable_mismatch")
         if omitted_content:
             reasons.append("omitted_content_character")
-        if tone_mismatches:
+        if missing_tone_count > 0:
+            reasons.append("missing_heard_tone")
+        if any(item.get("kind") != "missing_tone" for item in tone_mismatches):
             reasons.append("tone_mismatch")
         if too_many_extras:
             reasons.append("extra_speech_inserted")
@@ -510,6 +551,54 @@ def evaluate_pinyin_alignment(
         omitted_function_chars=om_f,
         omitted_content_chars=om_c,
         failure_reasons=reasons,
+    )
+
+
+@dataclass(frozen=True)
+class OptionCDecision:
+    """选项 C 分流决策：PASS | TRIGGER_WORD_RECHECK | FAIL_RETRY_FULL。"""
+    action: str
+    recheck_chars: List[Dict[str, Any]]
+    reason: str
+
+
+def evaluate_option_c_decision(
+    target_type: str,
+    alignment: PinyinMatchSummary,
+    max_tone_recheck_chars: int = 2,
+) -> OptionCDecision:
+    """
+    选项 C 分流规则：
+    1. strict_tone_pass == True -> PASS；
+    2. lax_tone_pass == False（异音节/漏实义字/多余插入）-> FAIL_RETRY_FULL；
+    3. 句子且仅存在 1~max_tone_recheck_chars 处声调存疑（异调或实义字无调）-> TRIGGER_WORD_RECHECK；
+    4. 单字/词语声调存疑，或句子声调存疑 > max_tone_recheck_chars -> FAIL_RETRY_FULL。
+    """
+    if alignment.strict_tone_pass:
+        return OptionCDecision(action="PASS", recheck_chars=[], reason="strict_pass")
+    if not alignment.lax_tone_pass:
+        return OptionCDecision(
+            action="FAIL_RETRY_FULL",
+            recheck_chars=[],
+            reason=",".join(alignment.failure_reasons) or "syllable_or_omission_failure",
+        )
+    suspects = list(alignment.tone_mismatch_chars)
+    if target_type == "sentence" and 1 <= len(suspects) <= max_tone_recheck_chars:
+        return OptionCDecision(
+            action="TRIGGER_WORD_RECHECK",
+            recheck_chars=suspects,
+            reason=f"sentence_tone_suspect_count_{len(suspects)}",
+        )
+    if target_type == "sentence" and len(suspects) > max_tone_recheck_chars:
+        return OptionCDecision(
+            action="FAIL_RETRY_FULL",
+            recheck_chars=suspects,
+            reason=f"sentence_tone_suspect_exceeded_{len(suspects)}",
+        )
+    return OptionCDecision(
+        action="FAIL_RETRY_FULL",
+        recheck_chars=suspects,
+        reason="word_or_char_tone_failure",
     )
 
 

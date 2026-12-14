@@ -43,6 +43,10 @@ ROUND4_CASE_IDS = [
     "G2-07", "G2-08", "G2-09", "G2-10",
     "G1-20", "G1-21", "G1-22",
 ]
+ROUND5_CASE_IDS = [
+    "G2-11", "G2-12", "G2-13", "G2-14",
+    "G1-23", "G1-24",
+]
 SUPPORTED_EXTS = (".wav", ".m4a", ".mp3", ".aac", ".pcm")
 
 
@@ -263,12 +267,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <div class="topbar">
     <div class="title">🍋 柠檬认字 · 平板提词录音板</div>
     <div class="mode-switch">
-      <button id="btnRound4" class="mode-btn active" onclick="setMode('round4')">第四轮验证 (7条)</button>
+      <button id="btnRound5" class="mode-btn active" onclick="setMode('round5')">第五轮词级补读 (6条)</button>
+      <button id="btnRound4" class="mode-btn" onclick="setMode('round4')">第四轮验证 (7条)</button>
       <button id="btnRound3" class="mode-btn" onclick="setMode('round3')">第三轮新样本 (13条)</button>
       <button id="btnRound2" class="mode-btn" onclick="setMode('round2')">第二轮补测 (14条)</button>
       <button id="btnCore" class="mode-btn" onclick="setMode('core')">核心 8 条</button>
       <button id="btnCustom" class="mode-btn" onclick="setMode('custom')">自选难字 (0)</button>
-      <button id="btnAll" class="mode-btn" onclick="setMode('all')">全部 60+</button>
+      <button id="btnAll" class="mode-btn" onclick="setMode('all')">全部 66+</button>
     </div>
   </div>
 
@@ -356,7 +361,8 @@ let coreIds = [];
 let round2Ids = [];
 let round3Ids = [];
 let round4Ids = [];
-let viewMode = 'round4';
+let round5Ids = [];
+let viewMode = 'round5';
 let filteredCases = [];
 let currentIndex = 0;
 
@@ -378,6 +384,7 @@ async function fetchCases(keepCaseId = null) {
   round2Ids = data.round2_ids || [];
   round3Ids = data.round3_ids || [];
   round4Ids = data.round4_ids || [];
+  round5Ids = data.round5_ids || [];
   const customCount = allCases.filter(c => c.group === 'CUSTOM').length;
   document.getElementById('btnCustom').textContent = `自选难字 (${customCount})`;
   applyFilter(keepCaseId);
@@ -386,6 +393,7 @@ async function fetchCases(keepCaseId = null) {
 function setMode(mode) {
   if (isRecording) return;
   viewMode = mode;
+  document.getElementById('btnRound5').classList.toggle('active', mode === 'round5');
   document.getElementById('btnRound4').classList.toggle('active', mode === 'round4');
   document.getElementById('btnRound3').classList.toggle('active', mode === 'round3');
   document.getElementById('btnRound2').classList.toggle('active', mode === 'round2');
@@ -397,7 +405,9 @@ function setMode(mode) {
 }
 
 function applyFilter(keepCaseId = null) {
-  if (viewMode === 'round4') {
+  if (viewMode === 'round5') {
+    filteredCases = round5Ids.map(id => allCases.find(c => c.id === id)).filter(Boolean);
+  } else if (viewMode === 'round4') {
     filteredCases = round4Ids.map(id => allCases.find(c => c.id === id)).filter(Boolean);
   } else if (viewMode === 'round3') {
     filteredCases = round3Ids.map(id => allCases.find(c => c.id === id)).filter(Boolean);
@@ -784,6 +794,7 @@ def make_handler(cases_path: Path, audio_dir: Path, cache_dir: Path):
                         "round2_ids": ROUND2_CASE_IDS,
                         "round3_ids": ROUND3_CASE_IDS,
                         "round4_ids": ROUND4_CASE_IDS,
+                        "round5_ids": ROUND5_CASE_IDS,
                     },
                 )
                 return

@@ -239,6 +239,26 @@
       "focus": "全新较长句子正样本独立验证，检验 strict_tone / 选项 C 在真实长句上的表现。",
       "expected": { "strictTonePass": true, "laxTonePass": true }
     },
+    {
+      "id": "G1-23",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "天气",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子按日常自然语速单独读词“天气”（tian1 qi4），对应 G1-12 触发词级补读。",
+      "focus": "第五轮选项 C 词级补读半环验证：验证长句听偏词“天气”在词级补读时能否稳定放行。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-24",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "太阳",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子按日常自然语速单独读词“太阳”（tai4 yang2），对应 G1-20 触发词级补读。",
+      "focus": "第五轮选项 C 词级补读半环验证：验证长句听偏词“太阳”在词级补读时能否稳定放行。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
 
     {
       "id": "G2-01",
@@ -338,6 +358,46 @@
       "isConcatReadOnly": false,
       "recordingGuide": "目标“花儿真漂亮”，故意把首字“花”（hua1）读成四声“画”（hua4），读成“画儿真漂亮”。",
       "focus": "第四轮独立验证：句首实义字异调（花→画）在长句上下文中是否会被模型脑补放行。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-11",
+      "group": "G2",
+      "targetType": "character",
+      "targetText": "吃",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标字“吃”（chi1），故意读成二声 chi2（对应 G2-07 补读阶段持续错读）。",
+      "focus": "第五轮选项 C 词级补读半环验证：单字补读能否稳定拦截持续性声调错读 chi2。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-12",
+      "group": "G2",
+      "targetType": "word",
+      "targetText": "小猫",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标词“小猫”（xiao3 mao1），故意把“猫”读成二声“小毛”（xiao3 mao2，对应 G2-08 补读词）。",
+      "focus": "第五轮选项 C 词级补读半环验证：词级补读能否稳定拦截持续性声调错读 mao2。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-13",
+      "group": "G2",
+      "targetType": "word",
+      "targetText": "买菜",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标词“买菜”（mai3 cai4），故意把“买”读成四声“卖菜”（mai4 cai4，对应 G2-09 补读词）。",
+      "focus": "第五轮选项 C 词级补读半环验证：词级补读能否稳定拦截持续性声调错读 mai4。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-14",
+      "group": "G2",
+      "targetType": "word",
+      "targetText": "花儿",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标词“花儿”（hua1 er），故意把“花”读成四声“画儿”（hua4 er5，对应 G2-10 补读词）。",
+      "focus": "第五轮选项 C 词级补读半环验证：词级补读能否稳定拦截 hua4 错调，同时检验儿化音规则。",
       "expected": { "strictTonePass": false, "laxTonePass": true }
     },
 
