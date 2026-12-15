@@ -277,11 +277,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
     </div>
   </div>
 
-  <div class="custom-bar" style="background:#fffdf2;border-color:#ead9a7;">
-    <span style="font-size:13px;font-weight:700;color:#7a4e00;">🔊 复听校准 G1-12（核实“气”实际读音）：</span>
-    <audio controls src="/api/audio?id=G1-12" style="height:36px;max-width:340px;"></audio>
-  </div>
-
   <div class="custom-bar">
     <span style="font-size:13px;font-weight:700;color:var(--ink);">➕ 随手加测自家难字：</span>
     <select id="customType">

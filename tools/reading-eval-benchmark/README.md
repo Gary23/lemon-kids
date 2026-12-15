@@ -6,7 +6,9 @@
 - **A**：腾讯云一句话语音识别（ASR）+ 确定性拼音对齐
 - **B-Blind**：无锚定原生音频大模型盲听 + 确定性拼音对齐（可选开启 `B-Anchored` 测锚定放水率）
 
-详细 47 条用例清单与录音指引见 [TEST-CASES.md](TEST-CASES.md)。
+详细 66 条用例清单与录音指引见 [TEST-CASES.md](TEST-CASES.md)，五轮离线选型与回归结论归档见 [BENCHMARK-SUMMARY.md](BENCHMARK-SUMMARY.md)。
+
+> **生产回归门禁**：线上 `BLIND_SYSTEM_PROMPT` 与音频模型版本（当前选定 `qwen3.5-omni-flash`）必须版本化冻结。任何 Prompt 或模型版本变更上线前，须先用本套件重跑全量已录样本（`--only-recorded --groups B-Blind --model <新模型> --repeat 5`），确认无示例锚定污染与拦截率回退。
 
 ## 1. 环境准备
 
@@ -40,14 +42,14 @@ python3 tools/reading-eval-benchmark/record_server.py --https
 ```
 
 打开网页后：
-- 默认聚焦**【核心 8 条】**（约 3 分钟录完即可跑第一轮数据），顶部可随时切换**【全部 47 条】**；
+- 支持按轮次页签（核心 8 条 / 第二~五轮 / 自选难字）或【全部 66+】切换录入；
 - 屏幕上会大字显示目标内容、朗读指引与实时麦克风音量条；
 - 点【开始录音】→【结束并保存】后，自动转成 16kHz 16bit 单声道 WAV 并存为 `audio/<用例ID>.wav`，还支持当场回放和重录。
 
 ### 方式二：平板自带录音机导入
 
 按 [TEST-CASES.md](TEST-CASES.md) 录制测试音频放入 `tools/reading-eval-benchmark/audio/`，文件名匹配用例 ID（支持 `.wav` / `.m4a` / `.mp3` / `.aac`，例如 `G1-01.m4a`、`G1-01b.m4a`）。
-- 不需要一次录全 47 条：程序会自动跳过缺失音频的用例，先录 `G1-01`、`G1-01b`、`G1-13`、`G3-01`、`G3-08` 等核心样本就能先跑出结果。
+- 不需要一次录全 66 条：程序会自动跳过缺失音频的用例。
 
 ## 3. 运行命令
 
