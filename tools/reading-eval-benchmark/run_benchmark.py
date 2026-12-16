@@ -455,12 +455,20 @@ def run_single_case(
                     first["consistent_lax_nasal_strict_tone"] = False
             group_results["B-Blind"] = first
 
-    # B-Anchored（可选对照组）：量化喂给模型目标词导致的放水率
+    # B-Anchored（可选对照组）：带目标文本的强依赖大模型直接裁决
     if "B-Anchored" in groups:
         if not llm_cfg.configured and not dry_run:
             group_results["B-Anchored"] = {"status": "skipped_no_key"}
         elif case.get("isConcatReadOnly"):
             group_results["B-Anchored"] = {"status": "not_applicable"}
+        elif not metrics.is_valid_speech:
+            group_results["B-Anchored"] = {
+                "status": "intercepted_locally",
+                "passed": False,
+                "heard_text": "",
+                "heard_pinyin": [],
+                "latency_ms": 0.0,
+            }
         elif dry_run:
             group_results["B-Anchored"] = {"status": "dry_run", "model": llm_cfg.model}
         else:

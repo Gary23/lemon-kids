@@ -29,6 +29,16 @@ const ScfClient = scf.scf.v20180416.Client;
 const { pinyin } = require('pinyin-pro');
 const crypto = require('crypto');
 const ClsClient = require('tencentcloud-sdk-nodejs-cls').cls.v20201016.Client;
+const {
+  PROMPT_VERSION,
+  chineseChars,
+  evaluateAnchoredAuditDecision,
+  isValidRecheckSegment
+} = require('./reading-eval-rules');
+const {
+  resolveAudioLlmConfig,
+  callAudioLlmAnchored
+} = require('./audio-llm-client');
 
 const SUPABASE_URL = requiredEnv('SUPABASE_URL').replace(/\/$/, '');
 const SUPABASE_SERVICE_ROLE_KEY = requiredEnv('SUPABASE_SERVICE_ROLE_KEY');
@@ -58,6 +68,9 @@ const DEEPSEEK_GENERATION_BUDGET_MILLIS = 65_000;
 const SUPABASE_REQUEST_TIMEOUT_MILLIS = 15_000;
 const AUDIO_BUCKET = 'literacy-audio';
 const AUDIO_DELETE_MAX_ATTEMPTS = 3;
+const MAX_UPLOAD_AUDIO_BASE64_CHARS = 820_000; // 约 600KB 原始 WAV
+const AUDIO_LLM_TIMEOUT_WORD_MS = 2_800;
+const AUDIO_LLM_TIMEOUT_SENTENCE_MS = 4_300;
 // 音频函数保持事件函数形态，名称可按部署环境覆盖；默认与现有函数名一致。
 const LITERACY_AUDIO_GENERATOR_FUNCTION = process.env.LITERACY_AUDIO_GENERATOR_FUNCTION || 'generate-literacy-audio';
 
@@ -1139,6 +1152,124 @@ async function listFailedDiagnostics(parentId, body) {
   return records.slice(0, 50);
 }
 
+async function evaluateReadingAudio(childId, body) {
+  const config = resolveAudioLlmConfig(process.env);
+  const target = await loadTarget(
+    childId,
+    body.literacyCharacterId,
+    body.targetType,
+    body.sentenceText,
+    body.wordText,
+    body.contentSource
+  );
+  const audioBase64 = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+  if (!audioBase64 || audioBase64.length > MAX_UPLOAD_AUDIO_BASE64_CHARS) {
+    throw new HttpError(400, 'audioBase64 无效或超出大小限制');
+  }
+  const attemptId = typeof body.attemptId === 'string' && /^[0-9a-f-]{36}$/i.test(body.attemptId)
+    ? body.attemptId
+    : crypto.randomUUID();
+  const itemOrder = Number.isInteger(body.itemOrder) && body.itemOrder >= 0 ? body.itemOrder : 0;
+
+  let recheckSegment = null;
+  if (body.recheckSegment !== undefined && body.recheckSegment !== null && body.recheckSegment !== '') {
+    if (target.targetType !== 'sentence' || !isValidRecheckSegment(target.targetText, body.recheckSegment)) {
+      throw new HttpError(400, 'recheckSegment 不是目标句的合法连续子串');
+    }
+    recheckSegment = String(body.recheckSegment).trim();
+  }
+
+  const evalText = recheckSegment || target.targetText;
+  const timeoutMs = (target.targetType === 'sentence' && !recheckSegment)
+    ? AUDIO_LLM_TIMEOUT_SENTENCE_MS
+    : AUDIO_LLM_TIMEOUT_WORD_MS;
+
+  // 音频仅在函数内存流转转发给百炼，绝不落盘、不写存储桶、不写数据库、不进日志。
+  const llmResult = await callAudioLlmAnchored({
+    config,
+    audioBase64,
+    targetText: evalText,
+    targetType: recheckSegment ? 'word' : target.targetType,
+    timeoutMs
+  });
+
+  if (!llmResult.ok) {
+    console.warn(JSON.stringify({
+      event: 'READING_EVAL_LLM_NEUTRAL_FALLBACK',
+      time: new Date().toISOString(),
+      childHash: diagnosticChildHash(childId),
+      attemptId,
+      targetType: target.targetType,
+      isRecheck: Boolean(recheckSegment),
+      errorCode: llmResult.errorCode,
+      latencyMs: llmResult.latencyMs
+    }));
+    return {
+      decision: 'RETRY_NEUTRAL',
+      engine: config.model,
+      promptVersion: PROMPT_VERSION,
+      wrongCharacterIndexes: [],
+      recheckSegments: [],
+      heardSummary: { text: '', pinyin: [] },
+      reasons: [llmResult.errorCode],
+      userMessage: '没听清，请再读一遍',
+      latencyMs: llmResult.latencyMs
+    };
+  }
+
+  const payload = llmResult.payload;
+  const outcome = evaluateAnchoredAuditDecision({
+    targetType: recheckSegment ? 'word' : target.targetType,
+    targetText: evalText,
+    payload
+  });
+
+  if (outcome.decision === 'FAIL_RETRY_FULL') {
+    const targetChars = chineseChars(evalText);
+    const wrongSet = new Set(outcome.wrongCharacterIndexes);
+    // 兼容现有 READING_EVAL_FAILED CLS 日志结构与家长端诊断查询；严禁包含任何音频内容。
+    console.info(JSON.stringify({
+      event: 'READING_EVAL_FAILED',
+      time: new Date().toISOString(),
+      childHash: diagnosticChildHash(childId),
+      attemptId,
+      targetType: target.targetType,
+      targetText: evalText,
+      contentSource: target.contentSource,
+      itemOrder,
+      wrongCharacterIndexes: outcome.wrongCharacterIndexes,
+      failureReason: outcome.reasons.join(',') || 'anchored_audit_failed',
+      decisionVersion: 'anchored-audit-v1',
+      promptVersion: PROMPT_VERSION,
+      engine: config.model,
+      isRecheck: Boolean(recheckSegment),
+      heardText: payload.heardText,
+      heardPinyin: payload.heardPinyin,
+      latencyMs: llmResult.latencyMs,
+      words: targetChars.map((ch, idx) => ({
+        word: ch,
+        passed: !wrongSet.has(idx)
+      })),
+      rawEvaluationStatus: 'not_saved'
+    }));
+  }
+
+  return {
+    decision: outcome.decision,
+    engine: config.model,
+    promptVersion: PROMPT_VERSION,
+    wrongCharacterIndexes: outcome.wrongCharacterIndexes,
+    recheckSegments: outcome.recheckSegments,
+    heardSummary: {
+      text: payload.heardText,
+      pinyin: payload.heardPinyin
+    },
+    reasons: outcome.reasons,
+    userMessage: outcome.userMessage,
+    latencyMs: llmResult.latencyMs
+  };
+}
+
 async function prepareEvaluation(childId, body) {
   const target = await loadTarget(
     childId,
@@ -1872,6 +2003,17 @@ async function handler(event) {
         targetText: target.targetText
       }
     });
+  }
+  if (body.action === 'get_reading_eval_config') {
+    const config = resolveAudioLlmConfig(process.env);
+    return response(200, {
+      mode: config.mode,
+      engine: config.model,
+      promptVersion: config.promptVersion
+    });
+  }
+  if (body.action === 'evaluate_reading_audio') {
+    return response(200, await evaluateReadingAudio(childId, body));
   }
   if (body.action === 'prepare_evaluation') {
     return response(200, { evaluation: await prepareEvaluation(childId, body) });

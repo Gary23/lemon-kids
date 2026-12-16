@@ -1,5 +1,6 @@
 package com.lemonkids.kidliteracy.feature.reading
 
+import android.util.Base64
 import android.util.Log
 import com.lemonkids.kidliteracy.feature.parentpass.ParentPassStarSnapshot
 import androidx.lifecycle.ViewModel
@@ -29,6 +30,7 @@ import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
@@ -114,6 +116,33 @@ data class GeneratedLiteracyExample(val text: String)
 /** 由服务端按已授权内容和已就绪音素资产组装的腾讯评测参数。 */
 data class PreparedEvaluation(val refText: String, val textMode: Int)
 
+enum class CloudReadingDecision {
+    PASS,
+    TRIGGER_WORD_RECHECK,
+    FAIL_RETRY_FULL,
+    RETRY_NEUTRAL
+}
+
+data class RecheckSegment(
+    val text: String,
+    /** 在目标文本汉字序列中的起止位置（不含标点）。 */
+    val startIndex: Int,
+    val endIndex: Int,
+    val suspectChars: List<String>
+)
+
+data class CloudReadingEvaluationResult(
+    val decision: CloudReadingDecision,
+    /** 已映射到当前展示文本（含标点）中的字符索引集合。 */
+    val wrongCharacterIndexes: Set<Int>,
+    val recheckSegments: List<RecheckSegment>,
+    val userMessage: String,
+    val heardText: String = "",
+    val heardPinyin: List<String> = emptyList(),
+    val reasons: List<String> = emptyList(),
+    val latencyMs: Int = 0
+)
+
 data class LiteracyTasksPreview(
     val tasks: List<GeneratedLiteracyTask>,
     val knownCharacters: List<String>,
@@ -139,6 +168,8 @@ class ReadingEvaluationViewModel @Inject constructor(
     private val credentialMutex = Mutex()
     private var credentialCache: TencentEvaluationCredentials? = null
     private var pendingCredential: CompletableDeferred<Result<TencentEvaluationCredentials>>? = null
+    @Volatile
+    private var cachedEvalMode: String? = null
     private var evaluationCacheScope: EvaluationCacheScope? = null
     private val preparedEvaluations = mutableMapOf<String, PreparedEvaluation>()
     private val pendingPreparedEvaluations = mutableMapOf<String, CompletableDeferred<Result<PreparedEvaluation>>>()
@@ -159,6 +190,91 @@ class ReadingEvaluationViewModel @Inject constructor(
     fun invalidateEvaluationCacheForCharacter(literacyCharacterId: String) {
         val keys = preparedEvaluations.keys.filter { it.contains("|$literacyCharacterId|") }
         keys.forEach(preparedEvaluations::remove)
+    }
+
+    /** 查询云端评测引擎开关（blind_llm / legacy_soe），默认 blind_llm；失败时静默沿用 blind_llm。 */
+    suspend fun resolveReadingEvalMode(): String {
+        cachedEvalMode?.let { return it }
+        val resolved = runCatching {
+            val response = request(
+                body = """{"action":"get_reading_eval_config"}""",
+                readTimeoutMillis = 3_000,
+                connectTimeoutMillis = 3_000
+            )
+            val mode = response["mode"]?.jsonPrimitive?.contentOrNull?.trim()?.lowercase()
+            val engine = response["engine"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val promptVersion = response["promptVersion"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val effective = if (mode == "legacy_soe") "legacy_soe" else "blind_llm"
+            Log.i("ReadingEvaluation", "config mode=$effective engine=$engine promptVersion=$promptVersion")
+            effective
+        }.getOrElse { error ->
+            Log.w("ReadingEvaluation", "config fallback mode=blind_llm err=${error.message}")
+            "blind_llm"
+        }
+        cachedEvalMode = resolved
+        return resolved
+    }
+
+    /**
+     * 云端无锚定音频大模型评测（选项 C）：
+     * - 任何超时、网络异常、429 限流或 Schema 异常均归一为 RETRY_NEUTRAL（不判错、不扣星、绝不自动放行）。
+     */
+    suspend fun evaluateReadingAudio(
+        target: ReadingTarget,
+        wavBytes: ByteArray,
+        audioDurationMs: Int,
+        recheckSegment: String? = null
+    ): CloudReadingEvaluationResult {
+        val isFullSentence = target.targetType == "sentence" && recheckSegment.isNullOrBlank()
+        val readTimeout = if (isFullSentence) SENTENCE_AUDIO_EVAL_TIMEOUT_MILLIS else WORD_AUDIO_EVAL_TIMEOUT_MILLIS
+        val audioBase64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+        val attemptId = java.util.UUID.randomUUID().toString()
+        val body = buildJsonObject {
+            put("action", "evaluate_reading_audio")
+            put("literacyCharacterId", target.literacyCharacterId)
+            put("contentSource", target.contentSource.wireValue)
+            put("targetType", target.targetType)
+            put("itemOrder", target.itemOrder)
+            put("attemptId", attemptId)
+            put("audioBase64", audioBase64)
+            put("audioDurationMs", audioDurationMs)
+            target.wordText?.let { put("wordText", it) }
+            target.sentenceText?.let { put("sentenceText", it) }
+            recheckSegment?.takeIf { it.isNotBlank() }?.let { put("recheckSegment", it) }
+        }.toString()
+
+        val startedAt = System.currentTimeMillis()
+        return runCatching {
+            val response = request(
+                body = body,
+                readTimeoutMillis = readTimeout,
+                connectTimeoutMillis = 3_000
+            )
+            val parsed = parseCloudReadingEvaluationResult(response, target.displayText, recheckSegment)
+            val totalMs = System.currentTimeMillis() - startedAt
+            Log.i(
+                "ReadingEvaluation",
+                "cloud result targetType=${target.targetType} target=${target.displayText} recheck=${recheckSegment ?: "-"} " +
+                    "decision=${parsed.decision} heardText=${parsed.heardText} heardPinyin=${parsed.heardPinyin} " +
+                    "wrong=${parsed.wrongCharacterIndexes} recheckOut=${parsed.recheckSegments.map { it.text }} " +
+                    "reasons=${parsed.reasons} serverMs=${parsed.latencyMs} totalMs=$totalMs wavBytes=${wavBytes.size}"
+            )
+            parsed
+        }.getOrElse { error ->
+            val totalMs = System.currentTimeMillis() - startedAt
+            Log.w(
+                "ReadingEvaluation",
+                "cloud error targetType=${target.targetType} target=${target.displayText} recheck=${recheckSegment ?: "-"} " +
+                    "totalMs=$totalMs wavBytes=${wavBytes.size} err=${error.javaClass.simpleName}:${error.message}"
+            )
+            CloudReadingEvaluationResult(
+                decision = CloudReadingDecision.RETRY_NEUTRAL,
+                wrongCharacterIndexes = emptySet(),
+                recheckSegments = emptyList(),
+                userMessage = "没听清，请再读一遍",
+                reasons = listOf("client_network_or_timeout")
+            )
+        }
     }
 
     /** 主字的 TEXT_MODE=0 参考文本完全由客户端决定，无需网络准备。 */
@@ -510,8 +626,10 @@ class ReadingEvaluationViewModel @Inject constructor(
 
     private suspend fun request(
         body: String,
-        readTimeoutMillis: Int = DEFAULT_READ_TIMEOUT_MILLIS
+        readTimeoutMillis: Int = DEFAULT_READ_TIMEOUT_MILLIS,
+        connectTimeoutMillis: Int = 10_000
     ): JsonObject = withContext(Dispatchers.IO) {
+        ScfKeepAliveController.shared.onRealServerRequest()
         val accessToken = auth.currentSessionOrNull()?.accessToken
             ?: run {
                 sessionRecoveryCoordinator.requireRecovery()
@@ -519,7 +637,7 @@ class ReadingEvaluationViewModel @Inject constructor(
             }
         val connection = (URL(FUNCTION_URL).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
-            connectTimeout = 10_000
+            connectTimeout = connectTimeoutMillis
             readTimeout = readTimeoutMillis
             doOutput = true
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
@@ -543,6 +661,8 @@ class ReadingEvaluationViewModel @Inject constructor(
         const val FUNCTION_URL = "https://1255826305-i7udpf1i9o.ap-beijing.tencentscf.com"
         const val CREDENTIAL_REFRESH_WINDOW_SECONDS = 5 * 60L
         const val DEFAULT_READ_TIMEOUT_MILLIS = 15_000
+        const val WORD_AUDIO_EVAL_TIMEOUT_MILLIS = 4_000
+        const val SENTENCE_AUDIO_EVAL_TIMEOUT_MILLIS = 6_000
         // SCF 的执行上限为 90 秒；额外保留 10 秒给网络传输和响应回传。
         const val LITERACY_GENERATION_READ_TIMEOUT_MILLIS = 100_000
     }
@@ -587,3 +707,105 @@ private fun ReadingTarget.evaluationCacheKey(): String = listOf(
     itemOrder.toString(),
     wordText ?: sentenceText ?: displayText
 ).joinToString("|")
+
+internal fun mapChineseIndexesToDisplayIndexes(
+    displayText: String,
+    chineseIndexes: Collection<Int>
+): Set<Int> {
+    if (chineseIndexes.isEmpty()) return emptySet()
+    val targetSet = chineseIndexes.toSet()
+    val mapped = mutableSetOf<Int>()
+    var chineseCursor = 0
+    displayText.forEachIndexed { displayIndex, ch ->
+        if (ch in '\u4e00'..'\u9fff') {
+            if (chineseCursor in targetSet) {
+                mapped += displayIndex
+            }
+            chineseCursor++
+        }
+    }
+    return mapped
+}
+
+internal fun mapRecheckSegmentToDisplayIndexes(
+    displayText: String,
+    segment: RecheckSegment
+): Set<Int> = mapChineseIndexesToDisplayIndexes(
+    displayText = displayText,
+    chineseIndexes = (segment.startIndex..segment.endIndex).toList()
+)
+
+internal fun parseCloudReadingEvaluationResult(
+    response: JsonObject,
+    targetDisplayText: String,
+    recheckSegment: String? = null
+): CloudReadingEvaluationResult {
+    val decisionStr = response["decision"]?.jsonPrimitive?.contentOrNull?.trim()?.uppercase()
+    val decision = when (decisionStr) {
+        "PASS" -> CloudReadingDecision.PASS
+        "TRIGGER_WORD_RECHECK" -> CloudReadingDecision.TRIGGER_WORD_RECHECK
+        "FAIL_RETRY_FULL" -> CloudReadingDecision.FAIL_RETRY_FULL
+        else -> CloudReadingDecision.RETRY_NEUTRAL
+    }
+
+    val rawWrongChineseIndexes = response["wrongCharacterIndexes"]?.jsonArray
+        ?.mapNotNull { it.jsonPrimitive.intOrNull }
+        .orEmpty()
+
+    val mappedWrongIndexes = if (recheckSegment.isNullOrBlank()) {
+        mapChineseIndexesToDisplayIndexes(targetDisplayText, rawWrongChineseIndexes)
+    } else {
+        // 局部补读失败时，把补读片段内的错误字索引映射回原句展示索引。
+        val segmentStartInDisplay = targetDisplayText.indexOf(recheckSegment)
+        if (segmentStartInDisplay >= 0) {
+            mapChineseIndexesToDisplayIndexes(recheckSegment, rawWrongChineseIndexes)
+                .map { segmentStartInDisplay + it }
+                .toSet()
+        } else {
+            emptySet()
+        }
+    }
+
+    val recheckSegments = response["recheckSegments"]?.jsonArray
+        ?.mapNotNull { elem ->
+            val obj = elem as? JsonObject ?: return@mapNotNull null
+            val text = obj["text"]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val startIdx = obj["startIndex"]?.jsonPrimitive?.intOrNull ?: 0
+            val endIdx = obj["endIndex"]?.jsonPrimitive?.intOrNull ?: startIdx
+            val suspects = obj["suspectChars"]?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }.orEmpty()
+            RecheckSegment(text = text, startIndex = startIdx, endIndex = endIdx, suspectChars = suspects)
+        }.orEmpty()
+
+    val reasons = response["reasons"]?.jsonArray
+        ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+        .orEmpty()
+
+    val userMessage = response["userMessage"]?.jsonPrimitive?.contentOrNull
+        ?.takeIf { it.isNotBlank() }
+        ?: when (decision) {
+            CloudReadingDecision.PASS -> "读对啦！"
+            CloudReadingDecision.TRIGGER_WORD_RECHECK ->
+                recheckSegments.firstOrNull()?.let { "把“${it.text}”再读一遍吧" } ?: "请再读一遍"
+            CloudReadingDecision.FAIL_RETRY_FULL -> "有字没读准，再读一遍吧"
+            CloudReadingDecision.RETRY_NEUTRAL -> "没听清，请再读一遍"
+        }
+
+    val heardObj = response["heardSummary"] as? JsonObject
+    val heardText = heardObj?.get("text")?.jsonPrimitive?.contentOrNull.orEmpty()
+    val heardPinyin = heardObj?.get("pinyin")?.jsonArray
+        ?.mapNotNull { it.jsonPrimitive.contentOrNull }
+        .orEmpty()
+
+    val latencyMs = response["latencyMs"]?.jsonPrimitive?.intOrNull ?: 0
+
+    return CloudReadingEvaluationResult(
+        decision = decision,
+        wrongCharacterIndexes = mappedWrongIndexes,
+        recheckSegments = recheckSegments,
+        userMessage = userMessage,
+        heardText = heardText,
+        heardPinyin = heardPinyin,
+        reasons = reasons,
+        latencyMs = latencyMs
+    )
+}

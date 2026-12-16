@@ -16,6 +16,7 @@ PINYIN_PRO_DIR = REPO_ROOT / "cloud-functions" / "evaluate-reading" / "node_modu
 
 # 轻声高频助词/语气词白名单（仅用于句子语流吞音对比观测，不放宽实义字）
 WEAK_FUNCTION_CHARS = set("的得地了着过吗呢啊吧呀哇")
+NEUTRAL_SUFFIX_BASE = {"子": "zi", "头": "tou", "们": "men", "么": "me"}
 
 DEFAULT_SOE_THRESHOLDS = {
     "character": 60.0,
@@ -357,6 +358,13 @@ def _allowed_tones_for_index(
     allowed = {tone} if tone else set()
     if not allowed or tone == "0":
         return {"0", "1", "2", "3", "4", "5", ""}
+
+    if idx > 0 and NEUTRAL_SUFFIX_BASE.get(ch) == base:
+        allowed.update({"5", "0"})
+    if idx > 0:
+        prev_ch, prev_base, _ = target_norm[idx - 1]
+        if prev_ch == ch and prev_base == base:
+            allowed.update({"5", "0"})
 
     next_tone = target_norm[idx + 1][2] if idx + 1 < len(target_norm) else None
     if tone == "3" and next_tone == "3":

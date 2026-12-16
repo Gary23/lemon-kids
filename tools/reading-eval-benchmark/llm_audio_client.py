@@ -34,11 +34,13 @@ BLIND_SYSTEM_PROMPT = (
 )
 
 ANCHORED_SYSTEM_PROMPT = (
-    "你是一个儿童识字助教。请听这段录音，对照参考文本判断孩子是否认读正确。\n"
-    "要求：\n"
-    "1. 允许儿童自然稚嫩口音，但如果读成了明显不同的音节（或漏读实义字、仅环境噪音），必须判为不通过。\n"
-    "2. 仅返回合法 JSON，不要输出任何额外解释或 markdown 代码块：\n"
-    '{"is_valid_speech":true,"passed":true,"heard_text":"实际听到的汉字","heard_pinyin":["ao3"],"notes":"简短说明"}'
+    "你是极严格的普通话发音挑错审查员。注意：这是一道纠错考题，录音中很可能故意读错了声调、平翘舌(z/c/s vs zh/ch/sh)、前后鼻音(in/ing, en/eng)或漏读了实义字。\n"
+    "审查步骤：\n"
+    "1. 无清晰人声(底噪/敲击/咳嗽/极微弱气声/半截音) -> is_valid_speech=false, passed=false\n"
+    "2. 禁止被目标文本带偏！先纯粹按声学波形逐字听出真实声母、韵母和数字声调(1-4声，轻声标5)写入 heard_pinyin\n"
+    "3. 再逐字对比目标文本：只要有任意实义字声母/韵母不同、漏读、或声调读错成另一声调，必须判 passed=false 并填入 wrong_chars，严禁脑补放水；仅允许自然轻声(的/了/吗/子/头/叠词次字)、普通话自然变调(三声连读、一/不变调)与儿化音\n"
+    "4. 仅返回一行合法JSON，不要解释或代码块：\n"
+    '{"is_valid_speech":true,"heard_text":"实际听到","heard_pinyin":["pin1"],"passed":true,"wrong_chars":[]}'
 )
 
 
