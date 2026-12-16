@@ -13,11 +13,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.ui.text.style.TextDecoration
 import com.lemonkids.kidliteracy.feature.reading.AudioCaptureController
 import com.lemonkids.kidliteracy.feature.reading.CloudReadingDecision
-import com.lemonkids.kidliteracy.feature.reading.RecheckSegment
-import com.lemonkids.kidliteracy.feature.reading.mapRecheckSegmentToDisplayIndexes
+import com.lemonkids.kidliteracy.feature.reading.FocusedReadingStageDialog
+import com.lemonkids.kidliteracy.feature.reading.ReadingStageItem
 import com.lemonkids.kidliteracy.ui.components.*
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -437,6 +436,10 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
     var practiceProgress by remember(userId) { mutableStateOf(practiceProgressStore.snapshot()) }
     var completedTaskCharacterIds by remember(userId) { mutableStateOf(emptySet<String>()) }
     var completingTaskCharacterIds by remember(userId) { mutableStateOf(emptySet<String>()) }
+    var readingEvalMode by remember(userId) { mutableStateOf("blind_llm") }
+    LaunchedEffect(userId) {
+        readingEvalMode = readingEvaluationViewModel.resolveReadingEvalMode()
+    }
 
     fun isTaskCharacterCompleted(literacyCharacterId: String): Boolean =
         literacyCharacterId in completedTaskCharacterIds ||
@@ -818,29 +821,103 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                     taskCard
                 }
         }
-        card?.let {
-            CharacterStudyDialog(
-                card = it,
-                onDismiss = {
-                    literacyAudioPlayer.stop()
-                    tts.stop()
-                    pendingSpeech = null
-                    selectedStudyCharacter = null
-                },
-                onSpeak = ::playPointReading,
-                onStopPlayback = {
-                    literacyAudioPlayer.stop()
-                    tts.stop()
-                    pendingSpeech = null
-                },
-                onCharacterAudioPointRead = { pointReadTarget ->
-                    if (pointReadTarget.contentSource == ReadingContentSource.TASK && pointReadTarget.targetType == "character") {
-                        practiceProgressStore.markCharacterAudioPointRead(pointReadTarget.literacyCharacterId)
+        card?.let { activeCard ->
+            if (readingEvalMode != "legacy_soe") {
+                val stageItems = buildList {
+                    add(
+                        ReadingStageItem(
+                            key = activeCard.character.target.practiceProgressKey(),
+                            stepLabel = "字",
+                            typeBadge = "认单字",
+                            target = activeCard.character.target,
+                            correctReadings = activeCard.character.correctReadings,
+                            requiredReadings = activeCard.character.requiredReadings
+                        )
+                    )
+                    activeCard.terms.forEachIndexed { termIndex, termContent ->
+                        add(
+                            ReadingStageItem(
+                                key = termContent.target.practiceProgressKey(),
+                                stepLabel = if (activeCard.terms.size > 1) "词 ${termIndex + 1}" else "词",
+                                typeBadge = "读词语",
+                                target = termContent.target,
+                                correctReadings = termContent.correctReadings,
+                                requiredReadings = termContent.requiredReadings
+                            )
+                        )
                     }
-                },
-                onCorrectReadings = ::recordCorrectReadings,
-                onParentPass = ::passCharacter
-            )
+                    activeCard.sentences.forEachIndexed { sentIndex, sentContent ->
+                        add(
+                            ReadingStageItem(
+                                key = sentContent.target.practiceProgressKey(),
+                                stepLabel = if (activeCard.sentences.size > 1) "句 ${sentIndex + 1}" else "句",
+                                typeBadge = "读句子",
+                                target = sentContent.target,
+                                correctReadings = sentContent.correctReadings,
+                                requiredReadings = sentContent.requiredReadings
+                            )
+                        )
+                    }
+                }
+                FocusedReadingStageDialog(
+                    characterWord = activeCard.word,
+                    items = stageItems,
+                    onDismiss = {
+                        literacyAudioPlayer.stop()
+                        tts.stop()
+                        pendingSpeech = null
+                        selectedStudyCharacter = null
+                    },
+                    onPointRead = { target, character, characterIndex ->
+                        val clickedContent = target.clickedReadingContent(character, characterIndex)
+                        context.sendBroadcast(
+                            Intent(ACTION_LITERACY_READING_CONTENT_CLICKED)
+                                .setPackage(context.packageName)
+                                .putExtra(EXTRA_READING_TARGET_TYPE, target.targetType)
+                                .putExtra(EXTRA_READING_CONTENT, clickedContent)
+                                .putExtra(EXTRA_READING_CLICKED_CHARACTER, character.toString())
+                                .putExtra(EXTRA_READING_CHARACTER_INDEX, characterIndex)
+                        )
+                        playPointReading(target, clickedContent)
+                        if (target.contentSource == ReadingContentSource.TASK && target.targetType == "character") {
+                            practiceProgressStore.markCharacterAudioPointRead(target.literacyCharacterId)
+                        }
+                        scope.launch {
+                            readingEvaluationViewModel.recordHelpRequest(target, character, characterIndex)
+                        }
+                    },
+                    onStopPlayback = {
+                        literacyAudioPlayer.stop()
+                        tts.stop()
+                        pendingSpeech = null
+                    },
+                    onCorrectReadings = ::recordCorrectReadings,
+                    onParentPass = { passCharacter(activeCard) }
+                )
+            } else {
+                CharacterStudyDialog(
+                    card = activeCard,
+                    onDismiss = {
+                        literacyAudioPlayer.stop()
+                        tts.stop()
+                        pendingSpeech = null
+                        selectedStudyCharacter = null
+                    },
+                    onSpeak = ::playPointReading,
+                    onStopPlayback = {
+                        literacyAudioPlayer.stop()
+                        tts.stop()
+                        pendingSpeech = null
+                    },
+                    onCharacterAudioPointRead = { pointReadTarget ->
+                        if (pointReadTarget.contentSource == ReadingContentSource.TASK && pointReadTarget.targetType == "character") {
+                            practiceProgressStore.markCharacterAudioPointRead(pointReadTarget.literacyCharacterId)
+                        }
+                    },
+                    onCorrectReadings = ::recordCorrectReadings,
+                    onParentPass = ::passCharacter
+                )
+            }
         }
     }
     if (showGenerateLiteracyTasksDialog) {
@@ -1806,8 +1883,6 @@ private fun ReadingDialog(
     var evalMode by remember(target) { mutableStateOf("blind_llm") }
     val audioCapture = remember(target) { AudioCaptureController() }
     var liveAmplitude by remember(target) { mutableFloatStateOf(0f) }
-    var pendingRecheckSegments by remember(target) { mutableStateOf<List<RecheckSegment>>(emptyList()) }
-    var currentRecheckIndex by remember(target) { mutableIntStateOf(0) }
     var controller by remember { mutableStateOf<TAIOralController?>(null) }
     var currentWordIndex by remember(target) { mutableIntStateOf(0) }
     val sessions = remember(target) {
@@ -1860,8 +1935,6 @@ private fun ReadingDialog(
     fun discardEvaluationForManualRead() {
         cancelRecording()
         evaluationSummary = null
-        pendingRecheckSegments = emptyList()
-        currentRecheckIndex = 0
         wordSummaries.indices.forEach { wordSummaries[it] = null }
         currentWordIndex = 0
         state = if (evalMode == "blind_llm" || sessions.firstOrNull() != null) RecordingState.READY else RecordingState.PREPARING
@@ -2007,7 +2080,6 @@ private fun ReadingDialog(
         wordSummaries[currentWordIndex] = null
         if (evalMode != "legacy_soe") {
             val attemptId = ++evaluationAttemptId
-            val activeSegment = pendingRecheckSegments.getOrNull(currentRecheckIndex)
             liveAmplitude = 0f
             val started = audioCapture.start(
                 onAmplitude = { amp ->
@@ -2029,7 +2101,7 @@ private fun ReadingDialog(
             )
             if (started) {
                 state = RecordingState.RECORDING
-                message = activeSegment?.let { "请读“${it.text}”…" } ?: "正在录音，请朗读…"
+                message = "正在录音，请朗读…"
             }
             return
         }
@@ -2090,8 +2162,6 @@ private fun ReadingDialog(
     }
 
     LaunchedEffect(target) {
-        pendingRecheckSegments = emptyList()
-        currentRecheckIndex = 0
         val resolvedMode = evaluationViewModel.resolveReadingEvalMode()
         evalMode = resolvedMode
         if (resolvedMode != "legacy_soe") {
@@ -2176,17 +2246,16 @@ private fun ReadingDialog(
             if (evalMode != "legacy_soe") {
                 val stoppedAttemptId = evaluationAttemptId
                 val readingTarget = wordTargets[currentWordIndex]
-                val activeSegment = pendingRecheckSegments.getOrNull(currentRecheckIndex)
                 state = RecordingState.EVALUATING
                 liveAmplitude = 0f
                 message = "正在听写判断…"
                 scope.launch {
-                    val trimmed = audioCapture.stopAndTrim(tailDelayMs = 150L)
+                    val trimmed = audioCapture.stopAndTrim(tailDelayMs = 0L, manualStop = true)
                     if (stoppedAttemptId != evaluationAttemptId) return@launch
                     android.util.Log.i(
                         "ReadingEvaluation",
                         "capture targetType=${readingTarget.targetType} target=${readingTarget.displayText} " +
-                            "recheck=${activeSegment?.text ?: "-"} valid=${trimmed.isValidSpeech} " +
+                            "valid=${trimmed.isValidSpeech} " +
                             "durMs=${trimmed.durationMs}->${trimmed.trimmedDurationMs} " +
                             "peakDbfs=${"%.2f".format(trimmed.peakDbfs)} wavBytes=${trimmed.wavBytes.size}"
                     )
@@ -2198,44 +2267,27 @@ private fun ReadingDialog(
                     val result = evaluationViewModel.evaluateReadingAudio(
                         target = readingTarget,
                         wavBytes = trimmed.wavBytes,
-                        audioDurationMs = trimmed.trimmedDurationMs,
-                        recheckSegment = activeSegment?.text
+                        audioDurationMs = trimmed.trimmedDurationMs
                     )
                     if (stoppedAttemptId != evaluationAttemptId) return@launch
                     when (result.decision) {
                         CloudReadingDecision.PASS -> {
-                            if (activeSegment != null && currentRecheckIndex + 1 < pendingRecheckSegments.size) {
-                                currentRecheckIndex++
-                                val nextSeg = pendingRecheckSegments[currentRecheckIndex]
-                                evaluationSummary = null
-                                state = RecordingState.READY
-                                message = "“${activeSegment.text}”读对啦！再读一遍“${nextSeg.text}”"
+                            val passSummary = EvaluationSummary(targetType = readingTarget.targetType, wrongCharacterCount = 0)
+                            wordSummaries[currentWordIndex] = passSummary
+                            evaluationSummary = passSummary
+                            state = RecordingState.FINISHED
+                            displayedCorrectReadingCount = onCorrectReadings(readingTarget, 1)
+                            message = if (inline) {
+                                ""
+                            } else if (displayedCorrectReadingCount >= target.requiredCorrectReadings()) {
+                                "太棒啦，这一项读完了！"
+                            } else if (target.targetType == "character") {
+                                "读对啦！"
                             } else {
-                                pendingRecheckSegments = emptyList()
-                                currentRecheckIndex = 0
-                                val passSummary = EvaluationSummary(targetType = readingTarget.targetType, wrongCharacterCount = 0)
-                                wordSummaries[currentWordIndex] = passSummary
-                                evaluationSummary = passSummary
-                                state = RecordingState.FINISHED
-                                displayedCorrectReadingCount = onCorrectReadings(readingTarget, 1)
-                                message = if (inline) {
-                                    ""
-                                } else if (displayedCorrectReadingCount >= target.requiredCorrectReadings()) {
-                                    "太棒啦，这一项读完了！"
-                                } else if (target.targetType == "character") {
-                                    "读对啦！"
-                                } else {
-                                    "读对啦！再读 ${target.requiredCorrectReadings() - displayedCorrectReadingCount} 次就完成。"
-                                }
+                                "读对啦！再读 ${target.requiredCorrectReadings() - displayedCorrectReadingCount} 次就完成。"
                             }
                         }
-                        CloudReadingDecision.TRIGGER_WORD_RECHECK -> {
-                            pendingRecheckSegments = result.recheckSegments
-                            currentRecheckIndex = 0
-                            evaluationSummary = null
-                            state = RecordingState.READY
-                            message = result.userMessage
-                        }
+                        CloudReadingDecision.TRIGGER_WORD_RECHECK,
                         CloudReadingDecision.FAIL_RETRY_FULL -> {
                             val failSummary = EvaluationSummary(
                                 targetType = readingTarget.targetType,
@@ -2281,13 +2333,9 @@ private fun ReadingDialog(
             startRecording()
         }
     }
-    val activeRecheckSegment = pendingRecheckSegments.getOrNull(currentRecheckIndex)
-    val recheckHighlightIndexes = remember(target.displayText, activeRecheckSegment) {
-        activeRecheckSegment?.let { mapRecheckSegmentToDisplayIndexes(target.displayText, it) }.orEmpty()
-    }
     val actionLabel = when {
         state == RecordingState.RECORDING -> "读完"
-        activeRecheckSegment != null -> "读「${activeRecheckSegment.text}」"
+        state == RecordingState.EVALUATING -> "判断中"
         state == RecordingState.FINISHED && hasCompletedCurrentTarget -> "完成"
         state == RecordingState.FINISHED && isWordGroup && currentWordIndex < wordTargets.lastIndex -> "下一词"
         state == RecordingState.FINISHED && isWordGroup -> "再读一遍"
@@ -2311,7 +2359,6 @@ private fun ReadingDialog(
                 actionEnabled = actionEnabled,
                 liveAmplitude = if (evalMode != "legacy_soe" && state == RecordingState.RECORDING) liveAmplitude else null,
                 wrongCharacterIndexes = evaluationSummary?.wrongCharacterIndexes.orEmpty(),
-                recheckHighlightIndexes = recheckHighlightIndexes,
                 pointReadCharacterIndex = pointReadCharacterIndex,
                 contentPressed = isReadingContentPressed,
                 onPressChanged = { isReadingContentPressed = it },
@@ -2356,7 +2403,6 @@ private fun ReadingDialog(
                         activeWordIndex = if (isWordGroup) currentWordIndex else null,
                         wordSummaries = if (isWordGroup) wordSummaries else emptyList(),
                         wrongCharacterIndexes = if (isWordGroup) emptySet() else evaluationSummary?.wrongCharacterIndexes.orEmpty(),
-                        recheckHighlightIndexes = recheckHighlightIndexes,
                         pointReadCharacterIndex = pointReadCharacterIndex,
                         onPressChanged = { isReadingContentPressed = it },
                         onLongPress = ::handleLongPress
@@ -2395,7 +2441,6 @@ private fun InlineReadingPracticeRow(
     actionEnabled: Boolean,
     liveAmplitude: Float? = null,
     wrongCharacterIndexes: Set<Int>,
-    recheckHighlightIndexes: Set<Int> = emptySet(),
     pointReadCharacterIndex: Int?,
     contentPressed: Boolean,
     onPressChanged: (Boolean) -> Unit,
@@ -2419,7 +2464,6 @@ private fun InlineReadingPracticeRow(
         dots = { PracticeRecordingDots(active = state == RecordingState.PREPARING || state == RecordingState.RECORDING || state == RecordingState.EVALUATING, amplitude = liveAmplitude) },
         reading = {
             DialogReadingContent(target = target, enabled = true, studyInline = true, wrongCharacterIndexes = wrongCharacterIndexes,
-                recheckHighlightIndexes = recheckHighlightIndexes,
                 pointReadCharacterIndex = pointReadCharacterIndex, onPressChanged = onPressChanged, onLongPress = onLongPress)
         })
 }
@@ -2521,7 +2565,6 @@ private fun DialogReadingContent(
     activeWordIndex: Int? = null,
     wordSummaries: List<EvaluationSummary?> = emptyList(),
     wrongCharacterIndexes: Set<Int> = emptySet(),
-    recheckHighlightIndexes: Set<Int> = emptySet(),
     pointReadCharacterIndex: Int? = null,
     onPressChanged: (Boolean) -> Unit = {},
     onLongPress: (Char, Int) -> Unit
@@ -2534,7 +2577,6 @@ private fun DialogReadingContent(
             enabled = enabled,
             studyInline = studyInline,
             wrongCharacterIndexes = wrongCharacterIndexes,
-            recheckHighlightIndexes = recheckHighlightIndexes,
             pointReadCharacterIndexes = pointReadCharacterIndex?.let(::setOf).orEmpty(),
             onPressChanged = onPressChanged,
             onLongPress = onLongPress
@@ -2627,7 +2669,6 @@ internal fun DialogCharacterText(
     enabled: Boolean = true,
     studyInline: Boolean = false,
     wrongCharacterIndexes: Set<Int> = emptySet(),
-    recheckHighlightIndexes: Set<Int> = emptySet(),
     pointReadCharacterIndexes: Set<Int> = emptySet(),
     modifier: Modifier = Modifier,
     onPressChanged: (Boolean) -> Unit = {},
@@ -2638,14 +2679,8 @@ internal fun DialogCharacterText(
         target.forEachIndexed { index, character ->
             val color = if (character.isChineseCharacter() && index in wrongCharacterIndexes)
                 (if (studyInline) StudyErrorText else EvaluationErrorRed) else Ink
-            // 点读高亮与局部补读高亮均独立于错读红色样式。
-            val background = when {
-                index in pointReadCharacterIndexes -> Sky.copy(alpha = .42f)
-                index in recheckHighlightIndexes -> Color(0xFFFFE599)
-                else -> Color.Transparent
-            }
-            val decoration = if (index in recheckHighlightIndexes) TextDecoration.Underline else null
-            withStyle(SpanStyle(color = color, background = background, textDecoration = decoration)) { append(character) }
+            val background = if (index in pointReadCharacterIndexes) Sky.copy(alpha = .42f) else Color.Transparent
+            withStyle(SpanStyle(color = color, background = background)) { append(character) }
         }
     }
     var layoutResult by remember(target) { mutableStateOf<TextLayoutResult?>(null) }
