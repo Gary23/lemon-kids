@@ -12,7 +12,8 @@ const {
   extractRecheckSegments,
   isValidRecheckSegment,
   evaluateOptionCDecision,
-  evaluateAnchoredAuditDecision
+  evaluateAnchoredAuditDecision,
+  evaluateBlindFuzzyDecision
 } = require('../reading-eval-rules');
 const {
   parseAndValidateBlindPayload,
@@ -22,8 +23,14 @@ const {
 } = require('../audio-llm-client');
 
 test('冻结 Prompt 版本与无高频锚定污染示例词', () => {
-  assert.equal(PROMPT_VERSION, 'anchored-audit-v1');
-  assert.equal(ANCHORED_AUDIT_SYSTEM_PROMPT.includes('挑错审查员'), true);
+  assert.equal(PROMPT_VERSION, 'blind-fuzzy-v2');
+  assert.equal(ANCHORED_AUDIT_SYSTEM_PROMPT.includes('小学语文老师'), true);
+  assert.equal(ANCHORED_AUDIT_SYSTEM_PROMPT.includes('挑错审查员'), false);
+  assert.equal(ANCHORED_AUDIT_SYSTEM_PROMPT.includes('纠错考题'), false);
+  assert.equal(ANCHORED_AUDIT_SYSTEM_PROMPT.includes('hua1'), false);
+  assert.equal(ANCHORED_AUDIT_SYSTEM_PROMPT.includes('ao3'), false);
+  assert.equal(ANCHORED_AUDIT_SYSTEM_PROMPT.includes('qu4'), false);
+  assert.equal(ANCHORED_AUDIT_SYSTEM_PROMPT.includes('shan1'), false);
   assert.equal(BLIND_SYSTEM_PROMPT.includes('hua1'), false);
   assert.equal(BLIND_SYSTEM_PROMPT.includes('ao3'), false);
   assert.equal(BLIND_SYSTEM_PROMPT.includes('qu4'), false);
@@ -226,14 +233,38 @@ test('normalizePinyinToken 兼容声调符号、ü/v 与独立 r 归一', () => 
   assert.deepEqual(normalizePinyinToken('r2'), { base: 'er', tone: '2' });
 });
 
-test('挑错对抗审查员裁决：单字自洽兜底、wrong_chars 标红映射与 SSE 客户端校验', async () => {
-  // 1. 单字自洽兜底：G1-01/G1-13 模型听出 ['ao3'] 却口误 passed=false -> 修正为 PASS
+test('语文老师锚定裁决：全题型拼音自洽兜底、wrong_chars 标红映射与 SSE 客户端校验', async () => {
+  // 1. 单字自洽兜底：模型听出 ['ao3'] 却误写 passed=false -> 修正为 PASS
   const aoFixed = evaluateAnchoredAuditDecision({
     targetType: 'character',
     targetText: '袄',
     payload: { isValidSpeech: true, passed: false, heardText: '袄', heardPinyin: ['ao3'], wrongChars: [] }
   });
   assert.equal(aoFixed.decision, 'PASS');
+
+  // 1b. 词语/句子全题型自洽兜底：模型听出正确拼音（含自然变调/轻声后缀）却误写 passed=false -> 修正为 PASS
+  const wordFixed = evaluateAnchoredAuditDecision({
+    targetType: 'word',
+    targetText: '坛子',
+    payload: { isValidSpeech: true, passed: false, heardText: '坛子', heardPinyin: ['tan2', 'zi5'], wrongChars: [] }
+  });
+  assert.equal(wordFixed.decision, 'PASS');
+
+  const sentenceFixed = evaluateAnchoredAuditDecision({
+    targetType: 'sentence',
+    targetText: '春天来了',
+    payload: { isValidSpeech: true, passed: false, heardText: '春天来了', heardPinyin: ['chun1', 'tian1', 'lai2', 'le5'], wrongChars: [] }
+  });
+  assert.equal(sentenceFixed.decision, 'PASS');
+
+  // 1c. 词句存在任意音节/声调错读时，自洽兜底绝不误放行
+  const wordRealFail = evaluateAnchoredAuditDecision({
+    targetType: 'word',
+    targetText: '金鱼',
+    payload: { isValidSpeech: true, passed: false, heardText: '鲸鱼', heardPinyin: ['jing1', 'yu2'], wrongChars: ['金'] }
+  });
+  assert.equal(wordRealFail.decision, 'FAIL_RETRY_FULL');
+  assert.deepEqual(wordRealFail.wrongCharacterIndexes, [0]);
 
   // 2. 单字真错读（如 chi2 / hao3）绝不误放行
   const chiFail = evaluateAnchoredAuditDecision({
@@ -283,4 +314,70 @@ test('挑错对抗审查员裁决：单字自洽兜底、wrong_chars 标红映�
   });
   assert.equal(llmRes.ok, true);
   assert.equal(llmRes.payload.passed, true);
+});
+
+test('无锚定盲听口径 1（blind-fuzzy-v2）：莺歌->歌歌必拦，平翘舌/前后鼻音/非首字轻声放行，漏字必拦', () => {
+  // 1. 莺歌读成歌歌 -> 精准标红索引 0 拦截
+  const yinggeFail = evaluateBlindFuzzyDecision({
+    targetText: '莺歌',
+    payload: { isValidSpeech: true, heardText: '歌歌', heardPinyin: ['ge1', 'ge1'] }
+  });
+  assert.equal(yinggeFail.decision, 'FAIL_RETRY_FULL');
+  assert.deepEqual(yinggeFail.wrongCharacterIndexes, [0]);
+
+  // 2. 其他明显换字与漏实义字必拦
+  const guaFail = evaluateBlindFuzzyDecision({
+    targetText: '我们一起看花',
+    payload: { isValidSpeech: true, heardText: '我们一起看瓜', heardPinyin: ['wo3', 'men5', 'yi4', 'qi3', 'kan4', 'gua1'] }
+  });
+  assert.equal(guaFail.decision, 'FAIL_RETRY_FULL');
+  assert.deepEqual(guaFail.wrongCharacterIndexes, [5]);
+
+  const omitFail = evaluateBlindFuzzyDecision({
+    targetText: '春天来了',
+    payload: { isValidSpeech: true, heardText: '春来了', heardPinyin: ['chun1', 'lai2', 'le5'] }
+  });
+  assert.equal(omitFail.decision, 'FAIL_RETRY_FULL');
+  assert.deepEqual(omitFail.wrongCharacterIndexes, [1]);
+
+  // 3. 平翘舌与前后鼻音放行
+  assert.equal(
+    evaluateBlindFuzzyDecision({
+      targetText: '山羊',
+      payload: { isValidSpeech: true, heardText: '三羊', heardPinyin: ['san1', 'yang2'] }
+    }).decision,
+    'PASS'
+  );
+  assert.equal(
+    evaluateBlindFuzzyDecision({
+      targetText: '金鱼',
+      payload: { isValidSpeech: true, heardText: '鲸鱼', heardPinyin: ['jing1', 'yu2'] }
+    }).decision,
+    'PASS'
+  );
+
+  // 4. 常见口语非首字轻声与口径 1 音节对放行
+  assert.equal(
+    evaluateBlindFuzzyDecision({
+      targetText: '衣服',
+      payload: { isValidSpeech: true, heardText: '衣服', heardPinyin: ['yi1', 'fu5'] }
+    }).decision,
+    'PASS'
+  );
+  assert.equal(
+    evaluateBlindFuzzyDecision({
+      targetText: '太阳公公出来了',
+      payload: { isValidSpeech: true, heardText: '太阳公公出来了', heardPinyin: ['tai4', 'yang3', 'gong1', 'gong5', 'chu1', 'lai2', 'le5'] }
+    }).decision,
+    'PASS'
+  );
+
+  // 5. 无有效人声 -> RETRY_NEUTRAL
+  assert.equal(
+    evaluateBlindFuzzyDecision({
+      targetText: '莺歌',
+      payload: { isValidSpeech: false, heardText: '', heardPinyin: [] }
+    }).decision,
+    'RETRY_NEUTRAL'
+  );
 });

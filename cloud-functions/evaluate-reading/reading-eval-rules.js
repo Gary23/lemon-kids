@@ -14,16 +14,18 @@
 
 const { pinyin } = require('pinyin-pro');
 
-const PROMPT_VERSION = 'anchored-audit-v1';
+const PROMPT_VERSION = 'blind-fuzzy-v2';
 
-// 冻结版挑错对抗审查员系统提示词（48 条实测：G1 词句 17/17、G3 6/6、G4 漏字 2/2、弱虚词 2/2、G2 8/11，P50 0.94s）。
+// 严格但客观的小学语文老师系统提示词（移除“纠错考题/故意挑错”对抗偏置）。
 // 任何变更须先在 tools/reading-eval-benchmark/ 全量回归并递增 PROMPT_VERSION。
 const ANCHORED_AUDIT_SYSTEM_PROMPT =
-  '你是极严格的普通话发音挑错审查员。注意：这是一道纠错考题，录音中很可能故意读错了声调、平翘舌(z/c/s vs zh/ch/sh)、前后鼻音(in/ing, en/eng)或漏读了实义字。\n' +
-  '审查步骤：\n' +
+  '你是一位严格但客观的小学语文老师，负责听音检查孩子是否把目标汉字、词语或句子读准确。\n' +
+  '评判步骤：\n' +
   '1. 无清晰人声(底噪/敲击/咳嗽/极微弱气声/半截音) -> is_valid_speech=false, passed=false\n' +
-  '2. 禁止被目标文本带偏！先纯粹按声学波形逐字听出真实声母、韵母和数字声调(1-4声，轻声标5)写入 heard_pinyin\n' +
-  '3. 再逐字对比目标文本：只要有任意实义字声母/韵母不同、漏读、或声调读错成另一声调，必须判 passed=false 并填入 wrong_chars，严禁脑补放水；仅允许自然轻声(的/了/吗/子/头/叠词次字)、普通话自然变调(三声连读、一/不变调)与儿化音\n' +
+  '2. 客观听音：先按实际听到的声音逐字听写声母、韵母和数字声调(1-4声，轻声标5)写入 heard_pinyin，不要被目标文本带偏，也不要刻意找茬\n' +
+  '3. 逐字核对目标文本：\n' +
+  '   - 若明显读成别的字、平翘舌(z/c/s vs zh/ch/sh)或前后鼻音(in/ing, en/eng)读错、漏读实义字、或声调明显读错成另一声调，判 passed=false 并填入 wrong_chars\n' +
+  '   - 允许正常儿童语速与轻微气口、自然轻声(的/了/吗/子/头/叠词次字及常见口语轻声词)、普通话自然变调(三声连读、一/不变调)与儿化音；读音整体清晰正确即判 passed=true\n' +
   '4. 仅返回一行合法JSON，不要解释或代码块：\n' +
   '{"is_valid_speech":true,"heard_text":"实际听到","heard_pinyin":["pin1"],"passed":true,"wrong_chars":[]}';
 
@@ -130,7 +132,22 @@ function isErhuaChar(targetNorm, idx) {
   return idx > 0 && item && item.char === '儿' && item.base === 'er';
 }
 
-function allowedTonesForIndex(targetNorm, idx) {
+function toFuzzyBase(base) {
+  let s = String(base || '');
+  // 平翘舌声母归一：zh/ch/sh -> z/c/s
+  s = s.replace(/^(zh|ch|sh)/, (m) => m[0]);
+  // 前后鼻音韵母归一：ing -> in, eng -> en
+  s = s.replace(/(in|en)g$/, '$1');
+  return s;
+}
+
+function isBaseMatch(targetBase, heardBase, fuzzySyllable = false) {
+  if (targetBase === heardBase) return true;
+  if (!fuzzySyllable) return false;
+  return toFuzzyBase(targetBase) === toFuzzyBase(heardBase);
+}
+
+function allowedTonesForIndex(targetNorm, idx, options = {}) {
   const { char, base, tone } = targetNorm[idx];
   if (isErhuaChar(targetNorm, idx)) {
     return new Set(['0', '2', '5', '']);
@@ -139,6 +156,11 @@ function allowedTonesForIndex(targetNorm, idx) {
     return new Set(['0', '1', '2', '3', '4', '5', '']);
   }
   const allowed = new Set([tone]);
+  // 多字词/句中非首字允许自然轻声 5/0（解决常见口语轻声词如衣服、月亮、眼睛、坛子被词典误杀）
+  if (options.allowTrailingNeutralTone && targetNorm.length >= 2 && idx > 0) {
+    allowed.add('5');
+    allowed.add('0');
+  }
   // 词尾轻声后缀（如坛子 tan2 zi5、鞋子 xie2 zi5）及叠词次字（如星星/看看）允许自然轻声 5/0，但仍拦截错误实调（如 zi4）。
   if (idx > 0 && NEUTRAL_SUFFIX_BASE[char] === base) {
     allowed.add('5');
@@ -169,6 +191,9 @@ function allowedTonesForIndex(targetNorm, idx) {
 
 function evaluatePinyinAlignment(targetText, heardPinyinList, options = {}) {
   const allowFunctionCharOmission = options.allowFunctionCharOmission !== false;
+  const fuzzySyllable = options.fuzzySyllable === true;
+  const allowTrailingNeutralTone = options.allowTrailingNeutralTone === true;
+  const toneOptions = { allowTrailingNeutralTone };
   const chars = chineseChars(targetText);
   const rawTokens = rawPinyinForText(targetText);
   const heardNorm = expandHeardPinyinTokens(heardPinyinList);
@@ -230,12 +255,12 @@ function evaluatePinyinAlignment(targetText, heardPinyinList, options = {}) {
 
   for (let i = 1; i <= n; i++) {
     const t = targetNorm[i - 1];
-    const allowed = allowedTonesForIndex(targetNorm, i - 1);
+    const allowed = allowedTonesForIndex(targetNorm, i - 1, toneOptions);
     const delCost = allowFunctionCharOmission && WEAK_FUNCTION_CHARS.has(t.char) ? 1 : 4;
     for (let j = 1; j <= m; j++) {
       const h = heardNorm[j - 1];
       let subCost;
-      if (t.base === h.base) {
+      if (isBaseMatch(t.base, h.base, fuzzySyllable)) {
         subCost = (t.tone === '0' || allowed.has(h.tone)) ? 0 : 1;
       } else {
         subCost = 5;
@@ -287,10 +312,10 @@ function evaluatePinyinAlignment(targetText, heardPinyinList, options = {}) {
     if (step.op === 'match') {
       const t = targetNorm[step.ti];
       const h = heardNorm[step.hj];
-      const allowed = allowedTonesForIndex(targetNorm, step.ti);
+      const allowed = allowedTonesForIndex(targetNorm, step.ti, toneOptions);
       const expectedStr = `${t.base}${t.tone}`;
       const heardStr = `${h.base}${h.tone}`;
-      if (t.base !== h.base) {
+      if (!isBaseMatch(t.base, h.base, fuzzySyllable)) {
         mismatchedContentChars.push({
           index: step.ti,
           char: t.char,
@@ -566,20 +591,17 @@ function evaluateAnchoredAuditDecision({ targetType, targetText, payload }) {
   const chars = chineseChars(targetText);
   let effectivePassed = Boolean(payload.passed);
 
-  // 单字自洽兜底：实测 G1-01/G1-13 中模型已精准听出 ['ao3'] 却在对抗语境下误将 passed 写为 false。
-  // 仅当目标为单字且模型听写的单音节拼音与目标单字标准拼音完全一致（含声调）时，修正为通过。
-  if (!effectivePassed && targetType === 'character' && chars.length === 1) {
-    const heardTokens = expandHeardPinyinTokens(payload.heardPinyin || []);
-    const targetRaw = rawPinyinForText(targetText);
-    if (heardTokens.length === 1 && targetRaw.length === 1) {
-      const targetNorm = normalizePinyinToken(targetRaw[0]);
-      if (
-        targetNorm.base &&
-        heardTokens[0].base === targetNorm.base &&
-        heardTokens[0].tone === targetNorm.tone
-      ) {
-        effectivePassed = true;
-      }
+  // 全题型严格拼音自洽兜底：若模型听写的 heard_pinyin 与目标文本在严格声调、变调、轻声后缀与儿化规则下完全一致
+  // （strictTonePass === true）却误将 passed 写为 false，则自动修正为通过，避免模型自我矛盾导致误杀。
+  if (
+    !effectivePassed &&
+    chars.length > 0 &&
+    Array.isArray(payload.heardPinyin) &&
+    payload.heardPinyin.length > 0
+  ) {
+    const alignment = evaluatePinyinAlignment(targetText, payload.heardPinyin);
+    if (alignment.strictTonePass) {
+      effectivePassed = true;
     }
   }
 
@@ -624,6 +646,49 @@ function evaluateAnchoredAuditDecision({ targetType, targetText, payload }) {
   };
 }
 
+function evaluateBlindFuzzyDecision({ targetText, payload }) {
+  if (!payload || !payload.isValidSpeech) {
+    return {
+      decision: 'RETRY_NEUTRAL',
+      wrongCharacterIndexes: [],
+      recheckSegments: [],
+      reasons: ['no_clear_speech'],
+      userMessage: '声音太小啦，大声一点再读一遍'
+    };
+  }
+
+  const alignment = evaluatePinyinAlignment(targetText, payload.heardPinyin || [], {
+    fuzzySyllable: true,
+    allowTrailingNeutralTone: true
+  });
+
+  if (alignment.laxTonePass) {
+    return {
+      decision: 'PASS',
+      wrongCharacterIndexes: [],
+      recheckSegments: [],
+      reasons: [],
+      userMessage: '读对啦！',
+      alignment
+    };
+  }
+
+  const wrongSet = new Set();
+  for (const item of alignment.mismatchedContentChars) wrongSet.add(item.index);
+  for (const idx of alignment.omittedContentIndexes) wrongSet.add(idx);
+  const chars = chineseChars(targetText);
+  if (wrongSet.size === 0 && chars.length > 0) wrongSet.add(0);
+
+  return {
+    decision: 'FAIL_RETRY_FULL',
+    wrongCharacterIndexes: Array.from(wrongSet).sort((a, b) => a - b),
+    recheckSegments: [],
+    reasons: alignment.failureReasons.length > 0 ? alignment.failureReasons : ['syllable_mismatch'],
+    userMessage: alignment.omittedContentChars.length > 0 ? '有字漏读了，再读一遍吧' : '有字没读准，再读一遍吧',
+    alignment
+  };
+}
+
 module.exports = {
   PROMPT_VERSION,
   ANCHORED_AUDIT_SYSTEM_PROMPT,
@@ -632,10 +697,12 @@ module.exports = {
   isChineseChar,
   chineseChars,
   normalizePinyinToken,
+  toFuzzyBase,
   expandHeardPinyinTokens,
   evaluatePinyinAlignment,
   extractRecheckSegments,
   isValidRecheckSegment,
   evaluateOptionCDecision,
-  evaluateAnchoredAuditDecision
+  evaluateAnchoredAuditDecision,
+  evaluateBlindFuzzyDecision
 };

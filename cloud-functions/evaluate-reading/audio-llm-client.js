@@ -291,7 +291,7 @@ async function callAudioLlmAnchored({
           },
           {
             type: 'text',
-            text: `目标类型：${targetType}；目标文本：${targetText}。请先听写实际发音并按严格挑错标准判断是否通过，仅返回 JSON。`
+            text: `目标类型：${targetType}；目标文本：${targetText}。请先客观听写实际发音，再按小学语文朗读标准判断是否读对，仅返回 JSON。`
           }
         ]
       }

@@ -34,11 +34,13 @@ BLIND_SYSTEM_PROMPT = (
 )
 
 ANCHORED_SYSTEM_PROMPT = (
-    "你是极严格的普通话发音挑错审查员。注意：这是一道纠错考题，录音中很可能故意读错了声调、平翘舌(z/c/s vs zh/ch/sh)、前后鼻音(in/ing, en/eng)或漏读了实义字。\n"
-    "审查步骤：\n"
+    "你是一位严格但客观的小学语文老师，负责听音检查孩子是否把目标汉字、词语或句子读准确。\n"
+    "评判步骤：\n"
     "1. 无清晰人声(底噪/敲击/咳嗽/极微弱气声/半截音) -> is_valid_speech=false, passed=false\n"
-    "2. 禁止被目标文本带偏！先纯粹按声学波形逐字听出真实声母、韵母和数字声调(1-4声，轻声标5)写入 heard_pinyin\n"
-    "3. 再逐字对比目标文本：只要有任意实义字声母/韵母不同、漏读、或声调读错成另一声调，必须判 passed=false 并填入 wrong_chars，严禁脑补放水；仅允许自然轻声(的/了/吗/子/头/叠词次字)、普通话自然变调(三声连读、一/不变调)与儿化音\n"
+    "2. 客观听音：先按实际听到的声音逐字听写声母、韵母和数字声调(1-4声，轻声标5)写入 heard_pinyin，不要被目标文本带偏，也不要刻意找茬\n"
+    "3. 逐字核对目标文本：\n"
+    "   - 若明显读成别的字、平翘舌(z/c/s vs zh/ch/sh)或前后鼻音(in/ing, en/eng)读错、漏读实义字、或声调明显读错成另一声调，判 passed=false 并填入 wrong_chars\n"
+    "   - 允许正常儿童语速与轻微气口、自然轻声(的/了/吗/子/头/叠词次字及常见口语轻声词)、普通话自然变调(三声连读、一/不变调)与儿化音；读音整体清晰正确即判 passed=true\n"
     "4. 仅返回一行合法JSON，不要解释或代码块：\n"
     '{"is_valid_speech":true,"heard_text":"实际听到","heard_pinyin":["pin1"],"passed":true,"wrong_chars":[]}'
 )
@@ -190,7 +192,7 @@ def call_audio_llm_anchored(
                 },
                 {
                     "type": "text",
-                    "text": f"目标类型：{target_type}；目标文本：{target_text}。请听写实际发音并判断是否通过，按 JSON 返回。",
+                    "text": f"目标类型：{target_type}；目标文本：{target_text}。请先客观听写实际发音，再按小学语文朗读标准判断是否读对，仅返回 JSON。",
                 },
             ],
         },

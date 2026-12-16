@@ -32,12 +32,12 @@ const ClsClient = require('tencentcloud-sdk-nodejs-cls').cls.v20201016.Client;
 const {
   PROMPT_VERSION,
   chineseChars,
-  evaluateAnchoredAuditDecision,
+  evaluateBlindFuzzyDecision,
   isValidRecheckSegment
 } = require('./reading-eval-rules');
 const {
   resolveAudioLlmConfig,
-  callAudioLlmAnchored
+  callAudioLlmBlind
 } = require('./audio-llm-client');
 
 const SUPABASE_URL = requiredEnv('SUPABASE_URL').replace(/\/$/, '');
@@ -1184,12 +1184,10 @@ async function evaluateReadingAudio(childId, body) {
     ? AUDIO_LLM_TIMEOUT_SENTENCE_MS
     : AUDIO_LLM_TIMEOUT_WORD_MS;
 
-  // 音频仅在函数内存流转转发给百炼，绝不落盘、不写存储桶、不写数据库、不进日志。
-  const llmResult = await callAudioLlmAnchored({
+  // 无锚定盲听：绝不向百炼传入目标文本，从根源阻断脑补幻觉；音频仅在函数内存流转，零留存。
+  const llmResult = await callAudioLlmBlind({
     config,
     audioBase64,
-    targetText: evalText,
-    targetType: recheckSegment ? 'word' : target.targetType,
     timeoutMs
   });
 
@@ -1218,8 +1216,7 @@ async function evaluateReadingAudio(childId, body) {
   }
 
   const payload = llmResult.payload;
-  const outcome = evaluateAnchoredAuditDecision({
-    targetType: recheckSegment ? 'word' : target.targetType,
+  const outcome = evaluateBlindFuzzyDecision({
     targetText: evalText,
     payload
   });
@@ -1239,7 +1236,7 @@ async function evaluateReadingAudio(childId, body) {
       itemOrder,
       wrongCharacterIndexes: outcome.wrongCharacterIndexes,
       failureReason: outcome.reasons.join(',') || 'anchored_audit_failed',
-      decisionVersion: 'anchored-audit-v1',
+      decisionVersion: PROMPT_VERSION,
       promptVersion: PROMPT_VERSION,
       engine: config.model,
       isRecheck: Boolean(recheckSegment),
