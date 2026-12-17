@@ -56,10 +56,10 @@ data class LiteracyCharacterGroup(
     /**
      * 已认识字复习时主字需要读对的次数。
      *
-     * 首页按展示分组从近到远读 2、2、1 次；相邻日期可合并为同一展示组，
-     * 待认识字仍固定沿用自身的三次规则。
+     * 首页全部已认识展示组统一读 1 次；相邻日期可合并为同一展示组，
+     * 待认识字固定沿用自身的两次规则。
      */
-    val recognizedCharacterRequiredReadings: Int = 2,
+    val recognizedCharacterRequiredReadings: Int = 1,
     /** 当日任务完成后仍保留在原任务中的完成态。 */
     val completedCharacterIds: Set<String> = emptySet()
 ) {
@@ -317,7 +317,7 @@ private const val RECENT_RECOGNIZED_DATE_FETCH_LIMIT = RECENT_RECOGNIZED_GROUP_L
 /**
  * 按家长端设置的当日生效字数生成最多 3 组已认识复习分组。
  *
- * 日期取值、倒序、单日拆分、相邻日期合并与 2/2/1 朗读门槛全部保持原规则，
+ * 日期取值、倒序、单日拆分与相邻日期合并全部保持原规则，已认识主字统一读 1 次，
  * 仅每组字数上限由入参决定；非法入参（<=0 或 >99）安全回退默认 6。
  */
 internal fun List<RecognizedCharacter>.toKnownGroups(
@@ -409,7 +409,7 @@ internal fun List<RecognizedCharacter>.toKnownGroups(
             recognizedDates = group.dates,
             characters = group.characters.map { it.character },
             recognizedCharacters = group.characters,
-            recognizedCharacterRequiredReadings = if (index < 2) 2 else 1
+            recognizedCharacterRequiredReadings = 1
         )
     }
 }
@@ -518,7 +518,7 @@ internal fun LiteracyCharacterGroup.practiceTargetsForSync(): List<ReadingTarget
     recognizedCharacters.forEach { addAll(it.recognizedPracticeTargets(recognizedCharacterRequiredReadings)) }
 }
 
-/** 锁定分组保持组结构、日期与 2/2/1 门槛不变，仅按 id 同步最新音频元数据。 */
+/** 锁定分组保持组结构、日期与门槛不变，仅按 id 同步最新音频元数据。 */
 private fun List<LiteracyCharacterGroup>.refreshKnownAudioFrom(
     latestRecognized: List<RecognizedCharacter>?
 ): List<LiteracyCharacterGroup> {

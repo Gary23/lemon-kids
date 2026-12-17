@@ -381,3 +381,62 @@ test('无锚定盲听口径 1（blind-fuzzy-v2）：莺歌->歌歌必拦，平�
     'RETRY_NEUTRAL'
   );
 });
+
+test('单字多音字任意合法读音均算对；词语和句子保持上下文语境读音不放开无关多音', () => {
+  // 1. 同音节异调多音字：数（shu4 / shu3 / shuo4）在 strictTonePass 和盲听裁决下均通过
+  for (const py of ['shu4', 'shu3', 'shuo4']) {
+    const align = evaluatePinyinAlignment('数', [py], { allowSingleCharPolyphone: true });
+    assert.equal(align.strictTonePass, true, `数 should strict-pass for ${py}`);
+    const decision = evaluateBlindFuzzyDecision({
+      targetType: 'character',
+      targetText: '数',
+      payload: { isValidSpeech: true, heardText: '数', heardPinyin: [py] }
+    });
+    assert.equal(decision.decision, 'PASS', `数 blind-fuzzy should PASS for ${py}`);
+  }
+
+  // 2. 异音节多音字：长(chang2/zhang3)、乐(le4/yue4)、行(xing2/hang2)、重(zhong4/chong2)、觉(jue2/jiao4)
+  const polyCases = [
+    ['长', ['chang2', 'zhang3', 'zang3']],
+    ['乐', ['le4', 'yue4']],
+    ['行', ['xing2', 'hang2']],
+    ['重', ['zhong4', 'chong2']],
+    ['觉', ['jue2', 'jiao4']]
+  ];
+  for (const [ch, readings] of polyCases) {
+    for (const py of readings) {
+      const res = evaluateBlindFuzzyDecision({
+        targetType: 'character',
+        targetText: ch,
+        payload: { isValidSpeech: true, heardText: ch, heardPinyin: [py] }
+      });
+      assert.equal(res.decision, 'PASS', `${ch} should PASS for ${py}`);
+    }
+  }
+
+  // 3. 单字明显读成无关音节仍拦截
+  const wrongSingle = evaluateBlindFuzzyDecision({
+    targetType: 'character',
+    targetText: '数',
+    payload: { isValidSpeech: true, heardText: '花', heardPinyin: ['hua1'] }
+  });
+  assert.equal(wrongSingle.decision, 'FAIL_RETRY_FULL');
+  assert.deepEqual(wrongSingle.wrongCharacterIndexes, [0]);
+
+  // 4. 词语/句子不放开无关多音：如“长大”应读 zhang3 da4，读成 chang2 da4 必拦
+  const wordPolyFail = evaluateBlindFuzzyDecision({
+    targetType: 'word',
+    targetText: '长大',
+    payload: { isValidSpeech: true, heardText: '长打', heardPinyin: ['chang2', 'da4'] }
+  });
+  assert.equal(wordPolyFail.decision, 'FAIL_RETRY_FULL');
+  assert.deepEqual(wordPolyFail.wrongCharacterIndexes, [0]);
+
+  const sentencePolyFail = evaluateBlindFuzzyDecision({
+    targetType: 'sentence',
+    targetText: '音乐很好听',
+    payload: { isValidSpeech: true, heardText: '音了很好听', heardPinyin: ['yin1', 'le4', 'hen3', 'hao3', 'ting1'] }
+  });
+  assert.equal(sentencePolyFail.decision, 'FAIL_RETRY_FULL');
+  assert.deepEqual(sentencePolyFail.wrongCharacterIndexes, [1]);
+});

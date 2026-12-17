@@ -388,7 +388,7 @@ internal fun FocusedReadingStageDialog(
             if (started) {
                 phase = FocusedStagePhase.RECORDING
                 speechDetected = false
-                statusMessage = if (item.target.targetType == "character") {
+                statusMessage = if (item.target.targetType == "character" && item.requiredReadings > 1) {
                     val roundNum = (item.correctReadings + 1).coerceAtMost(item.requiredReadings)
                     "请读第 $roundNum 遍…"
                 } else {

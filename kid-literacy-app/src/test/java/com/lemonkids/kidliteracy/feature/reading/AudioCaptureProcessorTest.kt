@@ -109,13 +109,31 @@ class AudioCaptureProcessorTest {
         }
         assertEquals(AutoStopReason.SPEECH_END, reason)
 
-        // 持续 4.5s 未开口触发 NO_SPEECH_TIMEOUT
-        val silentDetector = SpeechEndDetector(AutoVadConfig.forTargetType("word", skipLeadInTapNoise = true))
+        // 持续 4.5s 未开口不会提前超时，满 9.0s 未开口才触发 NO_SPEECH_TIMEOUT
+        val silentDetector = SpeechEndDetector(AutoVadConfig.forTargetType("character", skipLeadInTapNoise = true))
+        repeat(120) { // 4800ms
+            assertEquals(null, silentDetector.processFrame(-56.0).autoStopReason)
+        }
         var timeoutReason: AutoStopReason? = null
-        repeat(120) {
+        repeat(110) { // 合计 9200ms > 9000ms
             val ev = silentDetector.processFrame(-56.0)
             if (ev.autoStopReason != null) timeoutReason = ev.autoStopReason
         }
         assertEquals(AutoStopReason.NO_SPEECH_TIMEOUT, timeoutReason)
+
+        // 单字在第 6s 开口朗读时，不会被提前截断且能正常触发 SPEECH_END
+        val lateSpeaker = SpeechEndDetector(AutoVadConfig.forTargetType("character", skipLeadInTapNoise = true))
+        repeat(150) { // 6000ms 静音
+            assertEquals(null, lateSpeaker.processFrame(-56.0).autoStopReason)
+        }
+        assertFalse(lateSpeaker.processFrame(-18.0).speechJustDetected)
+        assertTrue(lateSpeaker.processFrame(-16.0).speechJustDetected)
+        repeat(4) { assertEquals(null, lateSpeaker.processFrame(-18.0).autoStopReason) }
+        var lateStop: AutoStopReason? = null
+        repeat(20) {
+            val ev = lateSpeaker.processFrame(-56.0)
+            if (ev.autoStopReason != null) lateStop = ev.autoStopReason
+        }
+        assertEquals(AutoStopReason.SPEECH_END, lateStop)
     }
 }

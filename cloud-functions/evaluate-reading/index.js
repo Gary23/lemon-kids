@@ -1217,6 +1217,7 @@ async function evaluateReadingAudio(childId, body) {
 
   const payload = llmResult.payload;
   const outcome = evaluateBlindFuzzyDecision({
+    targetType: target.targetType,
     targetText: evalText,
     payload
   });

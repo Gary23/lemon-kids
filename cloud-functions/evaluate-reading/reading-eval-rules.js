@@ -79,6 +79,20 @@ function rawPinyinForText(text) {
   return tokens;
 }
 
+function polyphonePinyinsForChar(ch) {
+  if (!isChineseChar(ch)) return [];
+  const arr = pinyin(ch, { multiple: true, toneType: 'num', type: 'array', v: true });
+  const unique = [];
+  const seen = new Set();
+  for (const item of arr) {
+    const normalized = String(item || '').trim().toLowerCase();
+    if (!normalized || seen.has(normalized)) continue;
+    seen.add(normalized);
+    unique.push(normalized);
+  }
+  return unique.length > 0 ? unique : rawPinyinForText(ch);
+}
+
 function normalizePinyinToken(raw) {
   const s = String(raw || '')
     .trim()
@@ -189,14 +203,11 @@ function allowedTonesForIndex(targetNorm, idx, options = {}) {
   return allowed;
 }
 
-function evaluatePinyinAlignment(targetText, heardPinyinList, options = {}) {
+function evaluatePinyinAlignmentWithRawTokens(chars, rawTokens, heardNorm, options = {}) {
   const allowFunctionCharOmission = options.allowFunctionCharOmission !== false;
   const fuzzySyllable = options.fuzzySyllable === true;
   const allowTrailingNeutralTone = options.allowTrailingNeutralTone === true;
   const toneOptions = { allowTrailingNeutralTone };
-  const chars = chineseChars(targetText);
-  const rawTokens = rawPinyinForText(targetText);
-  const heardNorm = expandHeardPinyinTokens(heardPinyinList);
 
   if (chars.length === 0) {
     return {
@@ -378,6 +389,28 @@ function evaluatePinyinAlignment(targetText, heardPinyinList, options = {}) {
     alignedWords,
     failureReasons
   };
+}
+
+function evaluatePinyinAlignment(targetText, heardPinyinList, options = {}) {
+  const chars = chineseChars(targetText);
+  const heardNorm = expandHeardPinyinTokens(heardPinyinList);
+
+  if (options.allowSingleCharPolyphone === true && chars.length === 1 && heardNorm.length > 0) {
+    const candidates = polyphonePinyinsForChar(chars[0]);
+    let defaultResult = null;
+    let firstLaxPass = null;
+    for (let idx = 0; idx < candidates.length; idx++) {
+      const result = evaluatePinyinAlignmentWithRawTokens(chars, [candidates[idx]], heardNorm, options);
+      if (idx === 0) defaultResult = result;
+      if (result.strictTonePass) return result;
+      if (!firstLaxPass && result.laxTonePass) firstLaxPass = result;
+    }
+    if (firstLaxPass) return firstLaxPass;
+    if (defaultResult) return defaultResult;
+  }
+
+  const rawTokens = rawPinyinForText(targetText);
+  return evaluatePinyinAlignmentWithRawTokens(chars, rawTokens, heardNorm, options);
 }
 
 let cachedSegmenter = null;
@@ -646,7 +679,7 @@ function evaluateAnchoredAuditDecision({ targetType, targetText, payload }) {
   };
 }
 
-function evaluateBlindFuzzyDecision({ targetText, payload }) {
+function evaluateBlindFuzzyDecision({ targetType, targetText, payload }) {
   if (!payload || !payload.isValidSpeech) {
     return {
       decision: 'RETRY_NEUTRAL',
@@ -657,9 +690,12 @@ function evaluateBlindFuzzyDecision({ targetText, payload }) {
     };
   }
 
+  const allowSingleCharPolyphone =
+    targetType === 'character' || (!targetType && chineseChars(targetText).length === 1);
   const alignment = evaluatePinyinAlignment(targetText, payload.heardPinyin || [], {
     fuzzySyllable: true,
-    allowTrailingNeutralTone: true
+    allowTrailingNeutralTone: true,
+    allowSingleCharPolyphone
   });
 
   if (alignment.laxTonePass) {
@@ -696,6 +732,7 @@ module.exports = {
   WEAK_FUNCTION_CHARS,
   isChineseChar,
   chineseChars,
+  polyphonePinyinsForChar,
   normalizePinyinToken,
   toFuzzyBase,
   expandHeardPinyinTokens,

@@ -426,7 +426,7 @@ class LiteracyHomeViewModelTest {
                 ),
                 lockedKnown.map { it.recognizedDates }
             )
-            assertEquals(listOf(2, 2, 1), lockedKnown.map { it.recognizedCharacterRequiredReadings })
+            assertEquals(listOf(1, 1, 1), lockedKnown.map { it.recognizedCharacterRequiredReadings })
             // 锁定态仍静默更新既有字的最新音频 URL。
             assertEquals("https://new.mp3", lockedKnown.first().recognizedCharacters.first().characterAudioUrl)
             // 待认识组照常更新完成状态，不受已认识锁定影响。

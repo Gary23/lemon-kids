@@ -55,7 +55,8 @@ class DailyRecognizedGroupSnapshotStore internal constructor(
                     },
                     characters = entry.characters.map { it.character },
                     recognizedCharacters = entry.characters,
-                    recognizedCharacterRequiredReadings = entry.requiredReadings
+                    // 已认识主字统一为 1 遍，读取当天升级前的旧快照（原存 2）时一并归一化。
+                    recognizedCharacterRequiredReadings = 1
                 )
             }
             .takeIf { it.isNotEmpty() }

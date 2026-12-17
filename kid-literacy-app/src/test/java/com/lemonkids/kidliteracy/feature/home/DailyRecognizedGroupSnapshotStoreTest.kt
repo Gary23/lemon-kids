@@ -56,6 +56,8 @@ class DailyRecognizedGroupSnapshotStoreTest {
         val loaded = store.getToday("child-1")
         assertEquals(2, loaded?.size)
         assertEquals(listOf("春", "夏"), loaded?.first()?.characters)
+        // 旧快照中的 2 次要求在读取时应统一归一化为 1 次。
+        assertEquals(listOf(1, 1), loaded?.map { it.recognizedCharacterRequiredReadings })
 
         today = LocalDate.of(2026, 12, 7)
         assertNull(store.getToday("child-1"))
