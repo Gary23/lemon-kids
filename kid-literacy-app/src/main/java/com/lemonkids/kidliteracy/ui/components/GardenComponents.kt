@@ -50,9 +50,20 @@ internal fun GardenArt(@DrawableRes resource: Int, modifier: Modifier = Modifier
 }
 
 @Composable
-internal fun GardenPageScaffold(@DrawableRes scene: Int, sceneAlignment: Alignment = Alignment.Center, content: @Composable () -> Unit) {
+internal fun GardenPageScaffold(@DrawableRes scene: Int = R.drawable.zootopia_city_bg, sceneAlignment: Alignment = Alignment.Center, content: @Composable () -> Unit) {
     Box(Modifier.fillMaxSize()) {
         Image(painterResource(scene), null, Modifier.matchParentSize(), alignment = sceneAlignment, contentScale = ContentScale.Crop)
+        Box(
+            Modifier.matchParentSize().background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0x14103670),
+                        Color.Transparent,
+                        Color(0x1E0C2448)
+                    )
+                )
+            )
+        )
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding(), contentAlignment = Alignment.TopCenter) {
             val scale = gardenLayoutScale(maxWidth.value)
             CompositionLocalProvider(LocalGardenLayoutScale provides scale) {
@@ -63,11 +74,11 @@ internal fun GardenPageScaffold(@DrawableRes scene: Int, sceneAlignment: Alignme
 }
 
 @Composable
-internal fun GardenPanel(modifier: Modifier = Modifier, tint: Color = Background, content: @Composable ColumnScope.() -> Unit) {
+internal fun GardenPanel(modifier: Modifier = Modifier, tint: Color = Color.White, content: @Composable ColumnScope.() -> Unit) {
     val scale = LocalGardenLayoutScale.current
-    Surface(modifier, shape = RoundedCornerShape(28.dp), color = tint.copy(alpha = .97f),
-        border = BorderStroke(2.dp, Color.White), shadowElevation = 4.dp) {
-        Column(Modifier.padding(20.dp * scale), verticalArrangement = Arrangement.spacedBy(12.dp * scale), content = content)
+    Surface(modifier, shape = RoundedCornerShape(24.dp), color = tint.copy(alpha = .70f),
+        border = BorderStroke(2.dp, Color.White.copy(alpha = .90f)), shadowElevation = 0.dp) {
+        Column(Modifier.padding(18.dp * scale), verticalArrangement = Arrangement.spacedBy(12.dp * scale), content = content)
     }
 }
 
@@ -92,33 +103,45 @@ private fun GardenTitle(title: String, compact: Boolean, count: Int? = null) {
 
 @Composable
 internal fun GardenPageHeader(title: String, subtitle: String, onBack: (() -> Unit)? = null,
-    mascot: Int = R.drawable.garden_mascot_welcome, count: Int? = null,
+    mascot: Int = R.drawable.zootopia_avatar_judy, count: Int? = null,
     compactActionRightAligned: Boolean = false, action: @Composable () -> Unit = {}) {
-    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
         val scale = LocalGardenLayoutScale.current
         val compact = maxWidth < 680.dp || androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.2f
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                if (onBack != null) Surface(shape = CircleShape, color = Background, shadowElevation = 3.dp) {
-                    IconButton(onClick = onBack, modifier = Modifier.size(56.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Ink) }
-                }
-                if (!compact) GardenArt(R.drawable.garden_logo_lemon, Modifier.size(56.dp * scale))
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GardenTitle(title, compact, count)
-                    Surface(shape = RoundedCornerShape(12.dp), color = Background.copy(alpha = .95f)) {
-                        Text(subtitle, color = Color(0xFF687D9F), fontSize = MaterialTheme.typography.bodyMedium.fontSize * scale,
-                            modifier = Modifier.padding(horizontal = 10.dp * scale, vertical = 5.dp * scale))
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(22.dp),
+            color = Color.White.copy(alpha = 0.72f),
+            border = BorderStroke(2.dp, Color.White.copy(alpha = 0.92f)),
+            shadowElevation = 0.dp
+        ) {
+            Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    if (onBack != null) Surface(shape = CircleShape, color = Color(0xFFF1F6FC), border = BorderStroke(1.5.dp, Color(0xFFD5E5F8))) {
+                        IconButton(onClick = onBack, modifier = Modifier.size(46.dp)) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "返回", tint = Ink) }
+                    }
+                    Image(
+                        painterResource(mascot),
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size((if (compact) 40.dp else 46.dp) * scale)
+                            .clip(CircleShape)
+                            .background(Color.White, CircleShape)
+                    )
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        GardenTitle(title, compact, count)
+                        Text(subtitle, color = Color(0xFF3E5980), fontSize = (if (compact) 13.sp else 14.sp) * scale, fontWeight = FontWeight.SemiBold)
+                    }
+                    if (!compact) {
+                        action()
                     }
                 }
-                if (!compact) {
-                    action()
-                    GardenArt(mascot, Modifier.size(100.dp * scale))
+                if (compact) {
+                    if (compactActionRightAligned) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { action() }
+                    else action()
                 }
-            }
-            if (compact) {
-                if (compactActionRightAligned) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) { action() }
-                else action()
             }
         }
     }
@@ -142,55 +165,72 @@ internal fun GardenActionButton(onClick: () -> Unit, modifier: Modifier = Modifi
 
 @Composable
 internal fun GardenCharacterTile(character: String, modifier: Modifier = Modifier, completed: Boolean = false,
-    onClick: (() -> Unit)? = null, fontSize: TextUnit = 60.sp, cornerRadius: Dp = 20.dp,
-    accent: Color = Color(0xFFE9CA80)) {
+    onClick: (() -> Unit)? = null, fontSize: TextUnit = 60.sp, cornerRadius: Dp = 18.dp,
+    accent: Color = Color(0xFFFFD470)) {
     Surface(modifier.then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier),
-        shape = RoundedCornerShape(cornerRadius), color = if (completed) LeafLight else Background,
-        border = BorderStroke(2.dp, if (completed) Leaf else accent), shadowElevation = 3.dp) {
+        shape = RoundedCornerShape(cornerRadius),
+        color = if (completed) Color(0xE0E8FFF0) else Color(0xCCFFFDF7),
+        border = BorderStroke(2.dp, if (completed) Leaf else accent), shadowElevation = 0.dp) {
         Box(contentAlignment = Alignment.Center) {
-            Text(character, fontSize = fontSize, color = Ink)
+            Text(character, fontSize = fontSize, color = Ink, fontWeight = FontWeight.ExtraBold)
         }
     }
 }
 
 @Composable
-internal fun GardenMetricStrip(text: String, tint: Color = WheatLight) {
+internal fun GardenMetricStrip(text: String, tint: Color = Color.White) {
     GardenPanel(Modifier.fillMaxWidth(), tint) {
         Text(text, color = Ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium)
     }
 }
 
-/** 大表单和练习各使用一套 lazy 滚动；关闭按钮附着外壳，不受滚动影响。 */
+/** 疯狂动物城主题大表单弹层；关闭按钮附着外壳，不受滚动影响。 */
 @Composable
 internal fun GardenDialogFrame(title: String, subtitle: String, onDismiss: () -> Unit,
-    closeEnabled: Boolean = true, tint: Color = SkyLight, maxDialogWidth: Dp = 1100.dp,
+    closeEnabled: Boolean = true, tint: Color = Color.White, maxDialogWidth: Dp = 1100.dp,
     maxDialogHeight: Dp? = null, content: LazyListScope.() -> Unit) {
     Dialog(onDismissRequest = { if (closeEnabled) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(24.dp), contentAlignment = Alignment.Center) {
             val scale = LocalGardenLayoutScale.current
-            val dialogWidth = maxWidth
             Surface(Modifier.widthIn(max = maxDialogWidth * scale).fillMaxWidth(.96f)
                 .heightIn(max = minOf(maxHeight * .94f, maxDialogHeight?.times(scale) ?: maxHeight)),
-                shape = RoundedCornerShape(32.dp), color = Background, border = BorderStroke(3.dp, Color.White), shadowElevation = 16.dp) {
+                shape = RoundedCornerShape(28.dp), color = Color(0xF5FFFDF7),
+                border = BorderStroke(2.5.dp, Color(0xFFFFE08A)), shadowElevation = 18.dp) {
                 Box {
-                    LazyColumn(state = rememberLazyListState(), contentPadding = PaddingValues(24.dp * scale),
-                        verticalArrangement = Arrangement.spacedBy(14.dp * scale)) {
+                    ZootopiaPawWatermark(
+                        modifier = Modifier.align(Alignment.TopEnd).padding(top = 18.dp, end = 40.dp).size(96.dp)
+                    )
+                    LazyColumn(state = rememberLazyListState(), contentPadding = PaddingValues(20.dp * scale),
+                        verticalArrangement = Arrangement.spacedBy(12.dp * scale)) {
                         item(key = "garden-dialog-header") {
-                            GardenPanel(Modifier.fillMaxWidth().padding(end = 48.dp), tint) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    if (dialogWidth > 600.dp) GardenArt(R.drawable.garden_floral_corner, Modifier.size(64.dp))
-                                    Column(Modifier.weight(1f)) {
-                                        Text(title, color = Ink, style = MaterialTheme.typography.headlineMedium)
-                                        Text(subtitle, color = Color(0xFF687D9F))
+                            Surface(
+                                modifier = Modifier.fillMaxWidth().padding(end = 52.dp),
+                                shape = RoundedCornerShape(20.dp),
+                                color = tint.copy(alpha = 0.88f),
+                                border = BorderStroke(1.5.dp, Color(0xFFD8E9FF))
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Image(
+                                        painter = painterResource(R.drawable.zootopia_avatar_judy),
+                                        contentDescription = null,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.size(46.dp * scale).clip(CircleShape)
+                                    )
+                                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(title, color = Ink, fontSize = 22.sp * scale, fontWeight = FontWeight.ExtraBold)
+                                        Text(subtitle, color = Color(0xFF4A638A), fontSize = 13.sp * scale, fontWeight = FontWeight.SemiBold)
                                     }
-                                    if (dialogWidth > 720.dp) GardenArt(R.drawable.garden_mascot_welcome, Modifier.size(72.dp))
                                 }
                             }
                         }
                         content()
                     }
-                    Surface(Modifier.align(Alignment.TopEnd).padding(12.dp), shape = CircleShape, color = Color.White) {
-                        IconButton(onClick = onDismiss, enabled = closeEnabled, modifier = Modifier.size(48.dp)) {
+                    Surface(Modifier.align(Alignment.TopEnd).padding(12.dp), shape = CircleShape, color = Color(0xFFEEF3F8)) {
+                        IconButton(onClick = onDismiss, enabled = closeEnabled, modifier = Modifier.size(44.dp)) {
                             Icon(Icons.Default.Close, "关闭", tint = Ink)
                         }
                     }

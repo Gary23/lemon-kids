@@ -21,6 +21,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,6 +36,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -78,7 +80,9 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -92,7 +96,12 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.lemonkids.kidliteracy.R
+import com.lemonkids.kidliteracy.ui.components.CarrotRecorderPenIcon
 import com.lemonkids.kidliteracy.ui.components.LocalGardenLayoutScale
+import com.lemonkids.kidliteracy.ui.components.ZootopiaPawWatermark
+import com.lemonkids.kidliteracy.ui.components.ZpdBadgeRail
+import com.lemonkids.kidliteracy.ui.components.ZpdPoliceBadgeIcon
 import com.lemonkids.kidliteracy.ui.theme.Background
 import com.lemonkids.kidliteracy.ui.theme.Coral
 import com.lemonkids.kidliteracy.ui.theme.CoralLight
@@ -127,13 +136,8 @@ private data class ConfettiParticle(
 )
 
 /**
- * 花园主题单层闯关式朗读舞台（适配千问音频评测）：
- * - 主页点击字格直接进入，按 主字 → 词1 → 词2 → … → 句 顺序闯关；
- * - 未读过禁止往后切换，读过（哪怕读错）即解锁「下一项 →」；
- * - 单字多星采用两段式视觉节拍（亮星庆祝停麦 → 脉冲开麦）自然防抢读；
- * - 最后一关完成时若有未满星项，弹出二次确认支持“回去重读”或“确认通过（主页整体变绿）”。
+ * 弹窗模式包装器（兼容保留）。
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun FocusedReadingStageDialog(
     characterWord: String,
@@ -143,6 +147,58 @@ internal fun FocusedReadingStageDialog(
     onStopPlayback: () -> Unit,
     onCorrectReadings: (ReadingTarget, Int) -> Int,
     onParentPass: suspend () -> Result<Unit>
+) {
+    Dialog(
+        onDismissRequest = {
+            onStopPlayback()
+            onDismiss()
+        },
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            FocusedReadingStagePanel(
+                characterWord = characterWord,
+                items = items,
+                embedded = false,
+                onDismiss = onDismiss,
+                onPointRead = onPointRead,
+                onStopPlayback = onStopPlayback,
+                onCorrectReadings = onCorrectReadings,
+                onParentPass = onParentPass,
+                modifier = Modifier
+                    .widthIn(max = 600.dp * LocalGardenLayoutScale.current)
+                    .fillMaxWidth()
+            )
+        }
+    }
+}
+
+/**
+ * 疯狂动物城主题单层闯关式朗读舞台（适配千问音频评测，支持页面内嵌与弹窗双模式）：
+ * - 左右分栏「今日认字」右侧直接内嵌，按 主字 → 词1 → 词2 → … → 句 顺序闯关；
+ * - 顶栏单行展示步骤胶囊与 ZPD 黄金警徽（点亮时播放旋转弹跳与金色光环动画）；
+ * - 焦点大字卡下方配 3D 朱迪&尼克伴读气泡 + 朱迪胡萝卜录音笔；
+ * - 未读过禁止往后切换，读过（哪怕读错）即解锁「下一项 →」；
+ * - 最后一关完成时若有未满星项，弹出二次确认支持“回去重读”或“确认通过”。
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun FocusedReadingStagePanel(
+    characterWord: String,
+    items: List<ReadingStageItem>,
+    embedded: Boolean = true,
+    onDismiss: () -> Unit = {},
+    onCharacterAllDone: (() -> Unit)? = null,
+    onPointRead: (ReadingTarget, Char, Int) -> Unit,
+    onStopPlayback: () -> Unit,
+    onCorrectReadings: (ReadingTarget, Int) -> Int,
+    onParentPass: suspend () -> Result<Unit>,
+    modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val evaluationViewModel: ReadingEvaluationViewModel = hiltViewModel()
@@ -291,15 +347,19 @@ internal fun FocusedReadingStageDialog(
                             }
                         } else if (stageState.allCompleted) {
                             statusMessage = "太棒啦！全部读完啦 🎉"
-                            delay(1_250L)
+                            delay(1_150L)
                             if (expectedAttemptId != attemptId) return@launch
                             phase = FocusedStagePhase.ALL_DONE
                             confettiTrigger++
-                            statusMessage = "太棒啦！「$characterWord」已全部点亮，主页已变绿！"
-                            delay(1_350L)
+                            statusMessage = "太棒啦！「$characterWord」黄金警徽全部点亮！"
+                            delay(1_250L)
                             if (expectedAttemptId != attemptId) return@launch
                             cancelActiveWork()
-                            onDismiss()
+                            if (embedded) {
+                                onCharacterAllDone?.invoke()
+                            } else {
+                                onDismiss()
+                            }
                         } else {
                             statusMessage = "这一关满星啦！点击「完成」结算吧"
                         }
@@ -425,10 +485,10 @@ internal fun FocusedReadingStageDialog(
             StageFinishDecision.ALL_COMPLETED -> {
                 phase = FocusedStagePhase.ALL_DONE
                 confettiTrigger++
-                statusMessage = "太棒啦！「$characterWord」已全部点亮，主页已变绿！"
+                statusMessage = "太棒啦！「$characterWord」黄金警徽全部点亮！"
                 transitionJob = scope.launch {
-                    delay(1_250L)
-                    onDismiss()
+                    delay(1_150L)
+                    if (embedded) onCharacterAllDone?.invoke() else onDismiss()
                 }
             }
             StageFinishDecision.NEED_CONFIRM_WITH_ISSUES -> {
@@ -441,492 +501,514 @@ internal fun FocusedReadingStageDialog(
     val currentItem = stageState.currentItem
     val isBusy = phase == FocusedStagePhase.EVALUATING || phase == FocusedStagePhase.STAR_CELEBRATE
 
-    Dialog(
-        onDismissRequest = {
-            if (!isSubmittingPass) {
-                onStopPlayback()
-                cancelActiveWork()
-                onDismiss()
-            }
-        },
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 18.dp, vertical = 14.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Surface(
-                modifier = Modifier
-                    .widthIn(max = 600.dp * scale)
-                    .fillMaxWidth()
-                    .graphicsLayer {
-                        scaleX = dialogEnterScale.value
-                        scaleY = dialogEnterScale.value
-                        alpha = dialogEnterAlpha.value
-                    },
-                shape = RoundedCornerShape(32.dp),
-                color = Background,
-                border = BorderStroke(2.5.dp, Color.White),
-                shadowElevation = 18.dp
-            ) {
-                Box(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 22.dp, vertical = 18.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // 1. 顶部：闯关进度条 + 关闭按钮
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                stageState.items.forEachIndexed { index, item ->
-                                    val isCurrent = index == stageState.currentIndex
-                                    val unlocked = stageState.canJumpTo(index) && !isBusy
-                                    val isDone = item.isCompleted
-                                    val hasIssue = !isDone && item.attemptedInSession
-                                    val bgColor = when {
-                                        isCurrent && isDone -> Leaf
-                                        isCurrent -> Sky
-                                        isDone -> LeafLight
-                                        hasIssue -> Color(0xFFFFF4E0)
-                                        else -> Color(0xFFF2F6FC)
-                                    }
-                                    val borderColor = when {
-                                        isCurrent && isDone -> Color(0xFF1F8A2E)
-                                        isCurrent -> Color(0xFF0878FF)
-                                        isDone -> Leaf
-                                        hasIssue -> Color(0xFFF4A926)
-                                        else -> Color(0xFFD8E4F2)
-                                    }
-                                    val textColor = when {
-                                        isCurrent -> Color.White
-                                        isDone -> Color(0xFF1E842D)
-                                        hasIssue -> Color(0xFFB36800)
-                                        else -> Color(0xFF7B91B0)
-                                    }
-                                    val prefix = when {
-                                        isDone -> "✓ "
-                                        hasIssue -> "! "
-                                        else -> ""
-                                    }
-                                    Surface(
-                                        modifier = Modifier
-                                            .alpha(if (stageState.canJumpTo(index)) 1f else 0.48f)
-                                            .clip(RoundedCornerShape(50))
-                                            .clickable(enabled = unlocked) { switchToIndex(index) },
-                                        shape = RoundedCornerShape(50),
-                                        color = bgColor,
-                                        border = BorderStroke(1.5.dp, borderColor)
-                                    ) {
-                                        Text(
-                                            text = "$prefix${item.stepLabel}",
-                                            color = textColor,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            IconButton(
-                                onClick = {
-                                    onStopPlayback()
-                                    cancelActiveWork()
-                                    onDismiss()
-                                },
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .background(Color(0xFFF3F6FA), CircleShape)
-                            ) {
-                                Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Color(0xFF687D9F))
-                            }
-                        }
+    val duoFloatTransition = rememberInfiniteTransition(label = "duo-float")
+    val duoFloatY by duoFloatTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = -4f,
+        animationSpec = infiniteRepeatable(tween(1_800, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "duo-float-y"
+    )
 
-                        // 2. 当前关标签与弹性星级条
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
+    Surface(
+        modifier = modifier
+            .graphicsLayer {
+                if (!embedded) {
+                    scaleX = dialogEnterScale.value
+                    scaleY = dialogEnterScale.value
+                    alpha = dialogEnterAlpha.value
+                }
+            },
+        shape = RoundedCornerShape(28.dp),
+        color = Color(0xFFFFFDF7).copy(alpha = if (embedded) 0.72f else 0.96f),
+        border = BorderStroke(2.5.dp, Color.White.copy(alpha = 0.92f)),
+        shadowElevation = if (embedded) 0.dp else 18.dp
+    ) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            ZootopiaPawWatermark(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 34.dp, end = 6.dp)
+                    .size(116.dp)
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (!embedded) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                    .padding(horizontal = 20.dp, vertical = 15.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(11.dp)
+            ) {
+                // 1. 顶部单行：左侧步骤胶囊 + 右侧 ZPD 黄金警徽（去掉「第 x 关」徽章避免三徽换行）
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        stageState.items.forEachIndexed { index, item ->
+                            val isCurrent = index == stageState.currentIndex
+                            val unlocked = stageState.canJumpTo(index) && !isBusy
+                            val isDone = item.isCompleted
+                            val hasIssue = !isDone && item.attemptedInSession
+                            val bgColor = when {
+                                isCurrent && isDone -> Leaf
+                                isCurrent -> Color(0xFF1E5EC9)
+                                isDone -> LeafLight
+                                hasIssue -> Color(0xFFFFF4E0)
+                                else -> Color(0xFFF2F6FC).copy(alpha = 0.92f)
+                            }
+                            val borderColor = when {
+                                isCurrent && isDone -> Color(0xFF1F8A2E)
+                                isCurrent -> Color.White
+                                isDone -> Leaf
+                                hasIssue -> Color(0xFFF4A926)
+                                else -> Color(0xFFD8E4F2)
+                            }
+                            val textColor = when {
+                                isCurrent -> Color.White
+                                isDone -> Color(0xFF1E842D)
+                                hasIssue -> Color(0xFFB36800)
+                                else -> Color(0xFF7B91B0)
+                            }
+                            val prefix = when {
+                                isDone -> "✓ "
+                                hasIssue -> "! "
+                                else -> ""
+                            }
                             Surface(
+                                modifier = Modifier
+                                    .alpha(if (stageState.canJumpTo(index)) 1f else 0.48f)
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(enabled = unlocked) { switchToIndex(index) },
                                 shape = RoundedCornerShape(50),
-                                color = SkyLight,
-                                border = BorderStroke(1.dp, Sky.copy(alpha = 0.25f))
+                                color = bgColor,
+                                border = BorderStroke(1.5.dp, borderColor)
                             ) {
                                 Text(
-                                    text = "第 ${stageState.currentIndex + 1}/${stageState.items.size} 关 · ${currentItem.typeBadge}",
-                                    color = Color(0xFF1677E6),
+                                    text = "$prefix${item.stepLabel}",
+                                    color = textColor,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                                 )
                             }
-                            AnimatedStageStarRail(
-                                correctReadings = currentItem.correctReadings,
-                                requiredReadings = currentItem.requiredReadings,
-                                animatedStarIndex = lastLitStarIndex
-                            )
                         }
-
-                        // 3. 中央焦点大字卡
-                        val cardBg by animateColorAsState(
-                            targetValue = when {
-                                isContentPressed -> SkyLight
-                                phase == FocusedStagePhase.STAR_CELEBRATE ||
-                                    phase == FocusedStagePhase.ROUND_COMPLETE ||
-                                    phase == FocusedStagePhase.ALL_DONE ||
-                                    (phase == FocusedStagePhase.READY && currentItem.isCompleted) -> LeafLight
-                                phase == FocusedStagePhase.WRONG_RETRY -> CoralLight
-                                phase == FocusedStagePhase.NEUTRAL_RETRY -> Color(0xFFFFFBF0)
-                                else -> Color(0xFFFFFDF7)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    ZpdBadgeRail(
+                        correctReadings = currentItem.correctReadings,
+                        requiredReadings = currentItem.requiredReadings,
+                        animatedBadgeIndex = lastLitStarIndex
+                    )
+                    if (!embedded) {
+                        Spacer(Modifier.width(6.dp))
+                        IconButton(
+                            onClick = {
+                                onStopPlayback()
+                                cancelActiveWork()
+                                onDismiss()
                             },
-                            animationSpec = tween(220),
-                            label = "focus-card-bg"
-                        )
-                        val cardBorder by animateColorAsState(
-                            targetValue = when {
-                                isContentPressed -> Sky
-                                phase == FocusedStagePhase.RECORDING -> Sky
-                                phase == FocusedStagePhase.STAR_CELEBRATE ||
-                                    phase == FocusedStagePhase.ROUND_COMPLETE ||
-                                    phase == FocusedStagePhase.ALL_DONE -> Leaf
-                                phase == FocusedStagePhase.WRONG_RETRY -> Coral
-                                phase == FocusedStagePhase.NEUTRAL_RETRY -> Color(0xFFF4B942)
-                                else -> Color(0xFFF0E4D2)
-                            },
-                            animationSpec = tween(220),
-                            label = "focus-card-border"
-                        )
-                        Surface(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 144.dp * scale)
-                                .graphicsLayer {
-                                    translationX = cardSlideX.value + cardShakeX.value
-                                    scaleX = cardPulseScale.value
-                                    scaleY = cardPulseScale.value
-                                },
-                            shape = RoundedCornerShape(24.dp),
-                            color = cardBg,
-                            border = BorderStroke(2.5.dp, cardBorder)
+                                .size(40.dp)
+                                .background(Color(0xFFF3F6FA), CircleShape)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 18.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                StageFocusCharacterText(
-                                    text = currentItem.target.displayText,
-                                    targetType = currentItem.target.targetType,
-                                    wrongIndexes = if (phase == FocusedStagePhase.WRONG_RETRY || (phase == FocusedStagePhase.READY && currentItem.hasWrong)) {
-                                        currentItem.lastWrongIndexes
-                                    } else {
-                                        emptySet()
-                                    },
-                                    pointReadIndex = pointReadCharIndex,
-                                    onPressChanged = { isContentPressed = it },
-                                    onLongPress = ::handlePointRead
-                                )
-                                Text(
-                                    text = "长按汉字听读音",
-                                    color = Color(0xFF8FA4C0),
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    modifier = Modifier.align(Alignment.BottomEnd)
-                                )
-                            }
+                            Icon(Icons.Filled.Close, contentDescription = "关闭", tint = Color(0xFF687D9F))
                         }
+                    }
+                }
 
-                        // 4. 固定高度动效舞台（不跳动）
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(102.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            when (phase) {
-                                FocusedStagePhase.READY -> StageIdleMicRing()
-                                FocusedStagePhase.RECORDING -> StageLiveVoiceWave(
-                                    speechDetected = speechDetected,
-                                    amplitude = liveAmplitude
-                                )
-                                FocusedStagePhase.EVALUATING -> StageThinkingOrbit()
-                                FocusedStagePhase.STAR_CELEBRATE -> StageBigStarBurst("★")
-                                FocusedStagePhase.ROUND_COMPLETE -> StageBigStarBurst("🌟")
-                                FocusedStagePhase.ALL_DONE -> StageBigStarBurst("🎉")
-                                FocusedStagePhase.NEUTRAL_RETRY -> StageStatusCircle(
-                                    glyph = "🔊",
-                                    topColor = Color(0xFFFFD36B),
-                                    bottomColor = Color(0xFFF4A926)
-                                )
-                                FocusedStagePhase.WRONG_RETRY -> StageStatusCircle(
-                                    glyph = "💡",
-                                    topColor = Color(0xFFFF8B7E),
-                                    bottomColor = Color(0xFFFF615C)
-                                )
-                            }
-                        }
-
-                        // 5. 清晰状态文案
-                        val effectiveMessage = statusMessage.ifBlank {
-                            if (currentItem.isCompleted) {
-                                "这一关已经满星啦！"
-                            } else if (currentItem.target.targetType == "character") {
-                                "准备好读第 ${currentItem.correctReadings + 1} 遍了吗？"
+                // 2. 中央焦点大字卡（内嵌模式占满中段弹性高度，视觉舒展）
+                val cardBg by animateColorAsState(
+                    targetValue = when {
+                        isContentPressed -> SkyLight.copy(alpha = 0.92f)
+                        phase == FocusedStagePhase.STAR_CELEBRATE ||
+                            phase == FocusedStagePhase.ROUND_COMPLETE ||
+                            phase == FocusedStagePhase.ALL_DONE ||
+                            (phase == FocusedStagePhase.READY && currentItem.isCompleted) -> LeafLight.copy(alpha = 0.92f)
+                        phase == FocusedStagePhase.WRONG_RETRY -> CoralLight.copy(alpha = 0.92f)
+                        phase == FocusedStagePhase.NEUTRAL_RETRY -> Color(0xFFFFFBF0).copy(alpha = 0.92f)
+                        else -> Color(0xFFFFFDF7).copy(alpha = 0.90f)
+                    },
+                    animationSpec = tween(220),
+                    label = "focus-card-bg"
+                )
+                val cardBorder by animateColorAsState(
+                    targetValue = when {
+                        isContentPressed -> Sky
+                        phase == FocusedStagePhase.RECORDING -> Sky
+                        phase == FocusedStagePhase.STAR_CELEBRATE ||
+                            phase == FocusedStagePhase.ROUND_COMPLETE ||
+                            phase == FocusedStagePhase.ALL_DONE -> Leaf
+                        phase == FocusedStagePhase.WRONG_RETRY -> Coral
+                        phase == FocusedStagePhase.NEUTRAL_RETRY -> Color(0xFFF4B942)
+                        else -> Color(0xFFFFE08A)
+                    },
+                    animationSpec = tween(220),
+                    label = "focus-card-border"
+                )
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(if (embedded) Modifier.weight(1f).heightIn(min = 148.dp * scale) else Modifier.heightIn(min = 152.dp * scale))
+                        .graphicsLayer {
+                            translationX = cardSlideX.value + cardShakeX.value
+                            scaleX = cardPulseScale.value
+                            scaleY = cardPulseScale.value
+                        },
+                    shape = RoundedCornerShape(24.dp),
+                    color = cardBg,
+                    border = BorderStroke(2.5.dp, cardBorder)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        StageFocusCharacterText(
+                            text = currentItem.target.displayText,
+                            targetType = currentItem.target.targetType,
+                            wrongIndexes = if (phase == FocusedStagePhase.WRONG_RETRY || (phase == FocusedStagePhase.READY && currentItem.hasWrong)) {
+                                currentItem.lastWrongIndexes
                             } else {
-                                "准备好大声读出来吧"
-                            }
-                        }
-                        val messageColor = when (phase) {
-                            FocusedStagePhase.STAR_CELEBRATE,
-                            FocusedStagePhase.ROUND_COMPLETE,
-                            FocusedStagePhase.ALL_DONE -> Color(0xFF218F2F)
-                            FocusedStagePhase.NEUTRAL_RETRY -> Color(0xFFB36800)
-                            FocusedStagePhase.WRONG_RETRY -> EvaluationErrorRed
-                            else -> Color(0xFF244068)
-                        }
+                                emptySet()
+                            },
+                            pointReadIndex = pointReadCharIndex,
+                            onPressChanged = { isContentPressed = it },
+                            onLongPress = ::handlePointRead
+                        )
                         Text(
-                            text = effectiveMessage,
-                            color = messageColor,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.heightIn(min = 24.dp)
+                            text = "🐾 长按汉字听读音",
+                            color = Color(0xFF7D93B2),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.align(Alignment.BottomEnd)
                         )
+                    }
+                }
 
-                        // 6. 底部三段导航栏：上一项 / 主操作按钮 / 下一项或完成
-                        val canGoForward = stageState.canGoNextOrFinish() && !isBusy && phase != FocusedStagePhase.ALL_DONE
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                // 3. 3D 朱迪 & 尼克伴读对话气泡 + 右侧朱迪胡萝卜录音笔/实时声波
+                val effectiveMessage = statusMessage.ifBlank {
+                    if (currentItem.isCompleted) {
+                        "太棒啦！这一关的黄金警徽已经全部点亮啦！"
+                    } else if (currentItem.target.targetType == "character") {
+                        "准备好读第 ${currentItem.correctReadings + 1} 遍了吗？点亮下一枚警徽！"
+                    } else {
+                        "准备好大声读出来，一起拿下这一关吧！"
+                    }
+                }
+                val messageColor = when (phase) {
+                    FocusedStagePhase.STAR_CELEBRATE,
+                    FocusedStagePhase.ROUND_COMPLETE,
+                    FocusedStagePhase.ALL_DONE -> Color(0xFF218F2F)
+                    FocusedStagePhase.NEUTRAL_RETRY -> Color(0xFFB36800)
+                    FocusedStagePhase.WRONG_RETRY -> EvaluationErrorRed
+                    else -> Color(0xFF1E3A63)
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 82.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Image(
+                        painter = painterResource(R.drawable.zootopia_duo_cutout),
+                        contentDescription = null,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .size(width = 86.dp * scale, height = 74.dp * scale)
+                            .graphicsLayer { translationY = duoFloatY }
+                    )
+                    Surface(
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(18.dp),
+                        color = Color.White.copy(alpha = 0.90f),
+                        border = BorderStroke(1.8.dp, Color.White),
+                        shadowElevation = 0.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            // 上一项
-                            StageSideButton(
-                                text = "← 上一项",
-                                enabled = !stageState.isFirst && !isBusy && phase != FocusedStagePhase.ALL_DONE,
-                                highlightGreen = false,
-                                onClick = { switchToIndex(stageState.currentIndex - 1) }
+                            Text(
+                                text = "ZPD 伴读搭档 · 朱迪 & 尼克",
+                                color = Color(0xFF1665D8),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.ExtraBold
                             )
-
-                            // 中央主操作按钮
-                            val mainBtnLabel = when (phase) {
-                                FocusedStagePhase.RECORDING -> "读完了"
-                                FocusedStagePhase.EVALUATING -> "判断中"
-                                FocusedStagePhase.STAR_CELEBRATE -> "准备下一遍…"
-                                FocusedStagePhase.NEUTRAL_RETRY -> "再读一遍"
-                                FocusedStagePhase.WRONG_RETRY -> "重新读"
-                                FocusedStagePhase.ALL_DONE -> "返回主页"
-                                FocusedStagePhase.READY,
-                                FocusedStagePhase.ROUND_COMPLETE -> if (currentItem.isCompleted) "再读一遍" else "开始朗读"
-                            }
-                            val mainBtnEnabled = !isBusy
-                            val isRedMain = phase == FocusedStagePhase.RECORDING || phase == FocusedStagePhase.WRONG_RETRY
-                            val mainBrush = if (isRedMain) {
-                                Brush.verticalGradient(listOf(Color(0xFFFF8B7E), Color(0xFFFF615C)))
-                            } else {
-                                Brush.verticalGradient(listOf(Color(0xFF52A2FE), Color(0xFF248AFF)))
-                            }
-                            val mainOutline = if (isRedMain) Color(0xFFFF3D40) else Color(0xFF0878FF)
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp)
-                                    .alpha(if (mainBtnEnabled) 1f else 0.52f)
-                                    .background(mainBrush, RoundedCornerShape(50))
-                                    .border(1.5.dp, mainOutline, RoundedCornerShape(50))
-                                    .clip(RoundedCornerShape(50))
-                                    .clickable(enabled = mainBtnEnabled) {
-                                        when (phase) {
-                                            FocusedStagePhase.RECORDING -> {
-                                                finishCaptureAndEvaluate(
-                                                    expectedAttemptId = attemptId,
-                                                    manualStop = true,
-                                                    autoStopReason = null
-                                                )
-                                            }
-                                            FocusedStagePhase.ALL_DONE -> {
-                                                cancelActiveWork()
-                                                onDismiss()
-                                            }
-                                            else -> startRecordingForCurrent(true)
-                                        }
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = mainBtnLabel,
-                                    color = Color.White,
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
-
-                            // 下一项 / 完成
-                            StageSideButton(
-                                text = if (stageState.isLast) "完成 ✓" else "下一项 →",
-                                enabled = canGoForward,
-                                highlightGreen = stageState.isLast && canGoForward,
-                                onClick = {
-                                    if (stageState.isLast) {
-                                        handleFinishAction()
-                                    } else {
-                                        switchToIndex(stageState.currentIndex + 1)
-                                    }
-                                }
+                            Text(
+                                text = effectiveMessage,
+                                color = messageColor,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 2
                             )
                         }
                     }
-
-                    // 满星礼花 Canvas 叠层
-                    if (confettiTrigger > 0) {
-                        StageConfettiOverlay(
-                            trigger = confettiTrigger,
-                            modifier = Modifier.matchParentSize()
-                        )
+                    Box(
+                        modifier = Modifier.size(72.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when (phase) {
+                            FocusedStagePhase.READY -> StageIdleCarrotPen(
+                                onClick = { if (!isBusy) startRecordingForCurrent(true) }
+                            )
+                            FocusedStagePhase.RECORDING -> StageLiveVoiceWave(
+                                speechDetected = speechDetected,
+                                amplitude = liveAmplitude
+                            )
+                            FocusedStagePhase.EVALUATING -> StageThinkingOrbit()
+                            FocusedStagePhase.STAR_CELEBRATE,
+                            FocusedStagePhase.ROUND_COMPLETE -> ZpdPoliceBadgeIcon(
+                                lit = true,
+                                justLit = true,
+                                size = 46.dp
+                            )
+                            FocusedStagePhase.ALL_DONE -> StageBigStarBurst("🎉")
+                            FocusedStagePhase.NEUTRAL_RETRY -> StageStatusCircle(
+                                glyph = "🔊",
+                                topColor = Color(0xFFFFD36B),
+                                bottomColor = Color(0xFFF4A926)
+                            )
+                            FocusedStagePhase.WRONG_RETRY -> StageStatusCircle(
+                                glyph = "💡",
+                                topColor = Color(0xFFFF8B7E),
+                                bottomColor = Color(0xFFFF615C)
+                            )
+                        }
                     }
+                }
 
-                    // 有错二次确认浮层
-                    if (showIssueConfirm) {
-                        Box(
-                            modifier = Modifier
-                                .matchParentSize()
-                                .background(Color(0x6B061A39), RoundedCornerShape(30.dp))
-                                .padding(20.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Surface(
-                                modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
-                                shape = RoundedCornerShape(24.dp),
-                                color = Color(0xFFFFFDF8),
-                                border = BorderStroke(2.dp, Color(0xFFFFE2A8)),
-                                shadowElevation = 12.dp
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(22.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                                ) {
-                                    Text(
-                                        text = "还有没读准的内容，确认通过吗？",
-                                        color = Ink,
-                                        fontSize = 19.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Text(
-                                        text = "以下内容还没点亮全部星星，可以回去重读，或确认通过让主页的「$characterWord」整体变绿：",
-                                        color = Color(0xFF556987),
-                                        fontSize = 14.sp,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        stageState.incompleteItems.forEach { item ->
-                                            Surface(
-                                                shape = RoundedCornerShape(50),
-                                                color = CoralLight,
-                                                border = BorderStroke(1.dp, Coral.copy(alpha = 0.55f))
-                                            ) {
-                                                Text(
-                                                    text = "${item.target.displayText}（${item.correctReadings}/${item.requiredReadings}★）",
-                                                    color = EvaluationErrorRed,
-                                                    fontSize = 13.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
-                                                )
-                                            }
-                                        }
-                                    }
-                                    passErrorMessage?.let { err ->
-                                        Text(
-                                            text = err,
-                                            color = EvaluationErrorRed,
-                                            fontSize = 13.sp,
-                                            textAlign = TextAlign.Center
+                // 4. 底部三段导航栏：上一项 / 活力橙金胡萝卜笔主操作按钮 / 下一项或完成
+                val canGoForward = stageState.canGoNextOrFinish() && !isBusy && phase != FocusedStagePhase.ALL_DONE
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    StageSideButton(
+                        text = "← 上一项",
+                        enabled = !stageState.isFirst && !isBusy && phase != FocusedStagePhase.ALL_DONE,
+                        highlightGreen = false,
+                        onClick = { switchToIndex(stageState.currentIndex - 1) }
+                    )
+
+                    val mainBtnLabel = when (phase) {
+                        FocusedStagePhase.RECORDING -> "⏹ 读完了"
+                        FocusedStagePhase.EVALUATING -> "判断中…"
+                        FocusedStagePhase.STAR_CELEBRATE -> "准备下一遍…"
+                        FocusedStagePhase.NEUTRAL_RETRY -> "再读一遍"
+                        FocusedStagePhase.WRONG_RETRY -> "重新读"
+                        FocusedStagePhase.ALL_DONE -> if (embedded) "再读一遍" else "返回主页"
+                        FocusedStagePhase.READY,
+                        FocusedStagePhase.ROUND_COMPLETE -> if (currentItem.isCompleted) "再读一遍" else "开始朗读"
+                    }
+                    val mainBtnEnabled = !isBusy
+                    val isRedMain = phase == FocusedStagePhase.RECORDING || phase == FocusedStagePhase.WRONG_RETRY
+                    val mainBrush = if (isRedMain) {
+                        Brush.verticalGradient(listOf(Color(0xFFFF6E6B), Color(0xFFE03E3E)))
+                    } else {
+                        Brush.verticalGradient(listOf(Color(0xFFFF9D38), Color(0xFFED6315)))
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(50.dp)
+                            .alpha(if (mainBtnEnabled) 1f else 0.52f)
+                            .background(mainBrush, RoundedCornerShape(50))
+                            .border(2.dp, Color.White, RoundedCornerShape(50))
+                            .clip(RoundedCornerShape(50))
+                            .clickable(enabled = mainBtnEnabled) {
+                                when (phase) {
+                                    FocusedStagePhase.RECORDING -> {
+                                        finishCaptureAndEvaluate(
+                                            expectedAttemptId = attemptId,
+                                            manualStop = true,
+                                            autoStopReason = null
                                         )
                                     }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    FocusedStagePhase.ALL_DONE -> {
+                                        if (embedded) {
+                                            startRecordingForCurrent(true)
+                                        } else {
+                                            cancelActiveWork()
+                                            onDismiss()
+                                        }
+                                    }
+                                    else -> startRecordingForCurrent(true)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (phase != FocusedStagePhase.RECORDING && phase != FocusedStagePhase.EVALUATING) {
+                                CarrotRecorderPenIcon(size = 24.dp, lightBody = true)
+                            }
+                            Text(
+                                text = mainBtnLabel,
+                                color = Color.White,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+
+                    StageSideButton(
+                        text = if (stageState.isLast) "完成 ✓" else "下一项 →",
+                        enabled = canGoForward,
+                        highlightGreen = stageState.isLast && canGoForward,
+                        onClick = {
+                            if (stageState.isLast) {
+                                handleFinishAction()
+                            } else {
+                                switchToIndex(stageState.currentIndex + 1)
+                            }
+                        }
+                    )
+                }
+            }
+
+            // 满星礼花 Canvas 叠层
+            if (confettiTrigger > 0) {
+                StageConfettiOverlay(
+                    trigger = confettiTrigger,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+
+            // 有错二次确认浮层
+            if (showIssueConfirm) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .background(Color(0x6B061A39), RoundedCornerShape(28.dp))
+                        .padding(20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Surface(
+                        modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color(0xFFFFFDF8),
+                        border = BorderStroke(2.dp, Color(0xFFFFE2A8)),
+                        shadowElevation = 12.dp
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(22.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text(
+                                text = "还有没读准的内容，确认通过吗？",
+                                color = Ink,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                textAlign = TextAlign.Center
+                            )
+                            Text(
+                                text = "以下内容还没点亮全部警徽，可以回去重读，或确认通过让「$characterWord」整体变绿：",
+                                color = Color(0xFF556987),
+                                fontSize = 14.sp,
+                                textAlign = TextAlign.Center
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                stageState.incompleteItems.forEach { item ->
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = CoralLight,
+                                        border = BorderStroke(1.dp, Coral.copy(alpha = 0.55f))
                                     ) {
-                                        Button(
-                                            onClick = {
-                                                showIssueConfirm = false
-                                                val firstIssue = stageState.firstIncompleteIndex()
-                                                if (firstIssue != null) switchToIndex(firstIssue)
-                                            },
-                                            enabled = !isSubmittingPass,
-                                            modifier = Modifier.weight(1f).height(48.dp),
-                                            shape = RoundedCornerShape(50),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = SkyLight,
-                                                contentColor = Color(0xFF0878FF)
-                                            )
-                                        ) {
-                                            Text("回去重读", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                                        }
-                                        Button(
-                                            onClick = {
-                                                scope.launch {
-                                                    isSubmittingPass = true
-                                                    passErrorMessage = null
-                                                    onParentPass()
-                                                        .onSuccess {
-                                                            isSubmittingPass = false
-                                                            showIssueConfirm = false
-                                                            phase = FocusedStagePhase.ALL_DONE
-                                                            confettiTrigger++
-                                                            statusMessage = "已通过！「$characterWord」主页已变绿 🎉"
-                                                            transitionJob = scope.launch {
-                                                                delay(1_200L)
-                                                                onDismiss()
-                                                            }
-                                                        }
-                                                        .onFailure { err ->
-                                                            isSubmittingPass = false
-                                                            passErrorMessage = err.message ?: "记录通过失败，请重试"
-                                                        }
+                                        Text(
+                                            text = "${item.target.displayText}（${item.correctReadings}/${item.requiredReadings}）",
+                                            color = EvaluationErrorRed,
+                                            fontSize = 13.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                            passErrorMessage?.let { err ->
+                                Text(
+                                    text = err,
+                                    color = EvaluationErrorRed,
+                                    fontSize = 13.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Button(
+                                    onClick = {
+                                        showIssueConfirm = false
+                                        val firstIssue = stageState.firstIncompleteIndex()
+                                        if (firstIssue != null) switchToIndex(firstIssue)
+                                    },
+                                    enabled = !isSubmittingPass,
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    shape = RoundedCornerShape(50),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = SkyLight,
+                                        contentColor = Color(0xFF0878FF)
+                                    )
+                                ) {
+                                    Text("回去重读", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                }
+                                Button(
+                                    onClick = {
+                                        scope.launch {
+                                            isSubmittingPass = true
+                                            passErrorMessage = null
+                                            onParentPass()
+                                                .onSuccess {
+                                                    isSubmittingPass = false
+                                                    showIssueConfirm = false
+                                                    phase = FocusedStagePhase.ALL_DONE
+                                                    confettiTrigger++
+                                                    statusMessage = "已通过！「$characterWord」已变绿 🎉"
+                                                    transitionJob = scope.launch {
+                                                        delay(1_100L)
+                                                        if (embedded) onCharacterAllDone?.invoke() else onDismiss()
+                                                    }
                                                 }
-                                            },
-                                            enabled = !isSubmittingPass,
-                                            modifier = Modifier.weight(1f).height(48.dp),
-                                            shape = RoundedCornerShape(50),
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = Leaf,
-                                                contentColor = Color.White
-                                            )
-                                        ) {
-                                            if (isSubmittingPass) {
-                                                CircularProgressIndicator(
-                                                    modifier = Modifier.size(18.dp),
-                                                    color = Color.White,
-                                                    strokeWidth = 2.dp
-                                                )
-                                                Spacer(Modifier.width(6.dp))
-                                                Text("提交中…", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                                            } else {
-                                                Text("确认通过", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                                            }
+                                                .onFailure { err ->
+                                                    isSubmittingPass = false
+                                                    passErrorMessage = err.message ?: "记录通过失败，请重试"
+                                                }
                                         }
+                                    },
+                                    enabled = !isSubmittingPass,
+                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    shape = RoundedCornerShape(50),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = Leaf,
+                                        contentColor = Color.White
+                                    )
+                                ) {
+                                    if (isSubmittingPass) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            color = Color.White,
+                                            strokeWidth = 2.dp
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("提交中…", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
+                                    } else {
+                                        Text("确认通过", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
                                     }
                                 }
                             }
@@ -1075,22 +1157,38 @@ private fun StageFocusCharacterText(
 }
 
 @Composable
-private fun StageIdleMicRing() {
-    val transition = rememberInfiniteTransition(label = "idle-mic")
+private fun StageIdleCarrotPen(onClick: () -> Unit) {
+    val transition = rememberInfiniteTransition(label = "idle-carrot")
     val ringScale by transition.animateFloat(
-        initialValue = 1.04f,
-        targetValue = 1.30f,
+        initialValue = 1.02f,
+        targetValue = 1.24f,
         animationSpec = infiniteRepeatable(tween(1_500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
-        label = "idle-ring-scale"
+        label = "idle-carrot-ring"
     )
-    Box(modifier = Modifier.size(72.dp), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = Modifier
+            .size(72.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
         Box(
             modifier = Modifier
                 .size(62.dp)
                 .graphicsLayer { scaleX = ringScale; scaleY = ringScale }
-                .background(Sky.copy(alpha = 0.22f), CircleShape)
+                .background(Color(0xFFFF9D38).copy(alpha = 0.24f), CircleShape)
         )
-        StageStatusCircle("🎙️", Color(0xFF70B6FF), Sky)
+        Surface(
+            modifier = Modifier.size(60.dp),
+            shape = CircleShape,
+            color = Color(0xFFFFFDF5),
+            border = BorderStroke(2.5.dp, Color.White),
+            shadowElevation = 5.dp
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                CarrotRecorderPenIcon(size = 46.dp)
+            }
+        }
     }
 }
 
