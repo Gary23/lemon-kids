@@ -9,22 +9,22 @@
 | 目标 | 入口文件 |
 | --- | --- |
 | 应用与 Hilt | `StarBankApp.kt`、`MainActivity.kt`、`di/StarBankModule.kt` |
-| 顶层路由与会话恢复弹层 | `navigation/StarBankNavGraph.kt` |
+| 顶层路由与会话恢复弹层 | `navigation/StarBankNavGraph.kt`（含 `StarBankBindingCodeScreen`、`SessionRecoveryDialog`） |
 | 奖励兑换页面与状态管理 | `feature/reward/RewardScreen.kt`、`RewardViewModel.kt` |
 | 展示与资格/负数规则 | `feature/reward/RewardDisplay.kt`、`RewardEligibility.kt`、`RewardDisplayFormat.kt` |
 | `.local` 本地服务地址切换 | `feature/local/LocalServerScreen.kt`、`LocalRestartActivity.kt`、`LocalServerAddress.kt`、`LocalEnvironmentSwitch.kt` |
-| 主题与组件 | `ui/theme/StarBankTheme.kt`、`ui/components/StatusBadge.kt` |
+| 主题与组件 | `ui/theme/StarBankTheme.kt`（柔粉薰衣草配色）、`ui/components/StatusBadge.kt` |
 
 ## 关键规则与数据边界
 
 - **横屏与权限**：`MainActivity` 与 `:local_restart` 进程 `LocalRestartActivity` 均锁定 `screenOrientation="landscape"`；清单仅声明 `INTERNET` 权限（不携带任务端录音、通知、闹钟、番茄钟前台服务或桌面小部件）。
 - **认证与绑定码**：
-  - 复用 `type = "task"` 儿童绑定码协议（与「柠檬任务」共用同一 6 位绑定码，关联同一孩子账号）；
+  - 复用 `type = "task"` 儿童绑定码协议（与「柠檬任务」共用同一 6 位绑定码，关联同一孩子账号）；登录页采用 `StarBankBindingCodeScreen` 上下居中布局（欢迎引导在上、6 位分段绑定码输入在下）；
   - `:shared` 的 `ChildBindingStore` 与 `AuthViewModel` 使用独立偏好 `reward_binding` 精确识别 `com.lemonkids.kidreward` 与 `com.lemonkids.kidreward.local`，支持会话失效时以本机绑定码静默恢复；点击头栏「切换账号」二次确认后调用 `signOut()` 清除本机绑定码并返回 `reward_binding_code`。
 - **奖励展示与业务规则**：
-  - 头栏展示孩子昵称、可用零花星、本月累计星星（副标签「任务与家长调整」，依赖 `../supabase/sql/20261208_parent_star_management.sql` 纳入任务与家长调星净值）、「刷新奖励」、「切换账号」及 `.local` 模式下的本地地址修改入口；
-  - 大心愿移除原任务端「查看任务日历」入口，在本人存在有效兑换或家庭一次性名额占用时隐藏；小心愿自适应 1～3 列展示；
-  - 兑换使用幂等 `requestId`，提交中禁止并发操作；待使用记录支持「使用」或「取消兑换」退星；旧版兑换仅只读展示。
+  - 顶部栏展示「星星银行」、孩子昵称胶囊（`childDisplayLabel` 兜底）、「刷新奖励」、「切换账号」及 `.local` 模式下的本地地址修改入口；底部双 Tab 主导航为「心愿橱窗」与「我的兑换袋」（不展示待使用数量角标）；
+  - **心愿橱窗**：上半区宽屏双栏展示「可用零花星 + 本月累计星星（副标签「任务与家长调整」，依赖 `../supabase/sql/20261208_parent_star_management.sql`）」丝滑钱包卡与右侧「大心愿」卡片（本人存在有效兑换、家庭一次性名额占用或未配置时展示「暂无进行中的大心愿」提示卡，保持双栏比例）；下半区为自适应 1～4 列小心愿网格，图片保持 `4:3` 比例并展示已有/目标星星进度条；
+  - **我的兑换袋**：独立页面，顶部设「待使用」与「历史记录」2 个页签，采用 `104.dp` 方形大图横卡展示；兑换使用幂等 `requestId`，提交中禁止并发操作；待使用记录支持「使用」（固定 `96.dp` 宽度按钮）或「取消兑换」退星；已使用、已取消及旧版兑换记录归入「历史记录」（旧版只读）。
 - **负数星星边界**：
   - 可用零花星与本月累计支持展示正数、0 与负数，均完整保留 `" 颗 ⭐"` 单位，负值以警示色呈现；
   - 可用余额 `< 0` 时副标签显示 `"当前欠星 · 暂不可兑换"` 且禁止兑换任何奖励；

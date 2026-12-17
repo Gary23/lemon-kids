@@ -1,5 +1,6 @@
 package com.lemonkids.kidreward.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Surface
@@ -17,15 +18,21 @@ fun StatusBadge(
     label: String,
     background: Color,
     color: Color,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    border: BorderStroke? = null
 ) {
-    Surface(modifier = modifier, shape = CircleShape, color = background) {
+    Surface(
+        modifier = modifier,
+        shape = CircleShape,
+        color = background,
+        border = border
+    ) {
         Text(
             text = label,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
             color = color,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )

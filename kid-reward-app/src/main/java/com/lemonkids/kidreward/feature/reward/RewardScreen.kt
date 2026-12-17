@@ -3,6 +3,7 @@ package com.lemonkids.kidreward.feature.reward
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -10,26 +11,31 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.AccountBalance
-import androidx.compose.material.icons.filled.Savings
+import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -61,22 +68,47 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.lemonkids.kidreward.feature.local.LocalServerSettingsLink
 import com.lemonkids.kidreward.ui.components.StatusBadge
-import com.lemonkids.kidreward.ui.theme.FreshMint
-import com.lemonkids.kidreward.ui.theme.FreshMintShadow
-import com.lemonkids.kidreward.ui.theme.FreshMintSoft
-import com.lemonkids.kidreward.ui.theme.Lemon
-import com.lemonkids.kidreward.ui.theme.LemonBorder
-import com.lemonkids.kidreward.ui.theme.LemonShadow
-import com.lemonkids.kidreward.ui.theme.SkyBlueSoft
-import com.lemonkids.kidreward.ui.theme.SlateInk
-import com.lemonkids.kidreward.ui.theme.SlateMuted
-import com.lemonkids.kidreward.ui.theme.Strawberry
-import com.lemonkids.kidreward.ui.theme.StrawberrySoft
+import com.lemonkids.kidreward.ui.theme.BlossomDeep
+import com.lemonkids.kidreward.ui.theme.BlossomPink
+import com.lemonkids.kidreward.ui.theme.BlossomSoft
+import com.lemonkids.kidreward.ui.theme.BlossomText
+import com.lemonkids.kidreward.ui.theme.Hairline
+import com.lemonkids.kidreward.ui.theme.Lavender
+import com.lemonkids.kidreward.ui.theme.LavenderLight
+import com.lemonkids.kidreward.ui.theme.LavenderSoft
+import com.lemonkids.kidreward.ui.theme.LavenderText
+import com.lemonkids.kidreward.ui.theme.LavenderWash
+import com.lemonkids.kidreward.ui.theme.Mint
+import com.lemonkids.kidreward.ui.theme.MintLight
+import com.lemonkids.kidreward.ui.theme.MintSoft
+import com.lemonkids.kidreward.ui.theme.MintText
+import com.lemonkids.kidreward.ui.theme.PearlCanvas
+import com.lemonkids.kidreward.ui.theme.PlumDeep
+import com.lemonkids.kidreward.ui.theme.PlumInk
+import com.lemonkids.kidreward.ui.theme.PlumMuted
+import com.lemonkids.kidreward.ui.theme.PlumSecondary
+import com.lemonkids.kidreward.ui.theme.RoseAlert
+import com.lemonkids.kidreward.ui.theme.RoseAlertInk
+import com.lemonkids.kidreward.ui.theme.RoseAlertMid
+import com.lemonkids.kidreward.ui.theme.RoseAlertSoft
+import com.lemonkids.kidreward.ui.theme.StarGold
+import com.lemonkids.kidreward.ui.theme.SurfaceMuted
 import com.lemonkids.shared.model.PointRecord
 import com.lemonkids.shared.model.Reward
 import com.lemonkids.shared.model.RewardRedemption
 import com.lemonkids.shared.model.RewardRedemptionStatus
+import com.lemonkids.shared.model.RewardSnapshot
 import kotlin.math.abs
+
+private enum class StarBankTab {
+    WISHES,
+    BAG
+}
+
+private enum class BagSubTab {
+    PENDING,
+    HISTORY
+}
 
 @Composable
 fun RewardScreen(
@@ -91,6 +123,8 @@ fun RewardScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     var showSwitchAccountDialog by remember { mutableStateOf(false) }
     var previousRecoveryRequired by remember { mutableStateOf(requiresSessionRecovery) }
+    var activeTab by rememberSaveable { mutableStateOf(StarBankTab.WISHES) }
+    var bagSubTab by rememberSaveable { mutableStateOf(BagSubTab.PENDING) }
 
     LaunchedEffect(requiresSessionRecovery) {
         if (previousRecoveryRequired && !requiresSessionRecovery) {
@@ -110,18 +144,30 @@ fun RewardScreen(
     if (showSwitchAccountDialog) {
         AlertDialog(
             onDismissRequest = { showSwitchAccountDialog = false },
-            title = { Text("确认切换账号") },
-            text = { Text("将退出当前孩子账号（${childDisplayLabel(childName, hasUser)}），清除本机绑定码并返回绑定码登录页。") },
+            containerColor = Color.White,
+            title = { Text("确认切换账号", fontWeight = FontWeight.Bold, color = PlumInk) },
+            text = {
+                Text(
+                    "将退出当前孩子账号（${childDisplayLabel(childName, hasUser)}），清除本机绑定码并返回绑定码登录页。",
+                    color = PlumSecondary
+                )
+            },
             confirmButton = {
-                Button(onClick = {
-                    showSwitchAccountDialog = false
-                    onSwitchAccount()
-                }) {
+                Button(
+                    onClick = {
+                        showSwitchAccountDialog = false
+                        onSwitchAccount()
+                    },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = BlossomDeep)
+                ) {
                     Text("确认退出")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showSwitchAccountDialog = false }) { Text("取消") }
+                TextButton(onClick = { showSwitchAccountDialog = false }) {
+                    Text("取消", color = PlumSecondary)
+                }
             }
         )
     }
@@ -129,32 +175,41 @@ fun RewardScreen(
     state.confirmation?.let { action ->
         AlertDialog(
             onDismissRequest = viewModel::dismissConfirmation,
+            containerColor = Color.White,
             title = {
                 Text(
                     when (action.action) {
                         RewardAction.REDEEM -> "确认兑换"
                         RewardAction.USE -> "确认标记已使用"
                         RewardAction.CANCEL -> "确认取消兑换"
-                    }
+                    },
+                    fontWeight = FontWeight.Bold,
+                    color = PlumInk
                 )
             },
             text = {
                 Text(
                     when (action.action) {
                         RewardAction.REDEEM -> "兑换“${action.title}”将扣除 ${action.cost} 颗星星，预计剩余 ${(state.snapshot?.balance ?: 0) - action.cost} 颗。"
-                        RewardAction.USE -> "“${action.title}”将标记为已使用并保留在记录列表，使用后不能取消退星。"
+                        RewardAction.USE -> "“${action.title}”将标记为已使用并保留在历史记录，使用后不能取消退星。"
                         RewardAction.CANCEL -> "取消“${action.title}”后将退回兑换时扣除的 ${action.cost} 颗星星。"
-                    }
+                    },
+                    color = PlumSecondary
                 )
             },
             confirmButton = {
-                Button(onClick = viewModel::submit, enabled = !state.submitting) {
+                Button(
+                    onClick = viewModel::submit,
+                    enabled = !state.submitting,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = BlossomDeep)
+                ) {
                     Text(if (state.submitting) "提交中…" else "确认")
                 }
             },
             dismissButton = {
                 TextButton(onClick = viewModel::dismissConfirmation, enabled = !state.submitting) {
-                    Text("返回")
+                    Text("返回", color = PlumSecondary)
                 }
             }
         )
@@ -163,280 +218,81 @@ fun RewardScreen(
     state.feedback?.let { message ->
         AlertDialog(
             onDismissRequest = viewModel::clearFeedback,
-            title = { Text("操作成功") },
-            text = { Text(message) },
-            confirmButton = { TextButton(onClick = viewModel::clearFeedback) { Text("知道了") } }
+            containerColor = Color.White,
+            title = { Text("操作成功", fontWeight = FontWeight.Bold, color = PlumInk) },
+            text = { Text(message, color = PlumSecondary) },
+            confirmButton = {
+                Button(
+                    onClick = viewModel::clearFeedback,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = BlossomDeep)
+                ) {
+                    Text("知道了")
+                }
+            }
         )
     }
 
     val snapshot = state.snapshot
-    val balance = snapshot?.balance
-    Surface(Modifier.fillMaxSize(), color = Color(0xFFF8F9FF)) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val contentWidth = maxWidth - 44.dp
-            val columns = if (contentWidth >= 714.dp) 3 else if (contentWidth >= 472.dp) 2 else 1
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                    .padding(horizontal = 22.dp, vertical = 18.dp),
-                verticalArrangement = Arrangement.spacedBy(18.dp)
-            ) {
-                BankHeader(
-                    childName = childDisplayLabel(childName, hasUser),
-                    realPoints = balance,
-                    monthlyEarned = snapshot?.monthlyEarned,
-                    unavailable = state.error != null,
-                    refreshing = state.refreshing,
-                    refreshEnabled = !state.refreshing && !state.submitting,
-                    onRefresh = viewModel::refresh,
-                    onSwitchAccountClick = { showSwitchAccountDialog = true },
-                    onLocalServerSettingsClick = onLocalServerSettingsClick
-                )
-                state.error?.let { error ->
-                    RewardPanel {
-                        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text(error, color = Strawberry)
-                            TextButton(onClick = viewModel::refresh) { Text("重试") }
+    Surface(Modifier.fillMaxSize(), color = PearlCanvas) {
+        Column(Modifier.fillMaxSize()) {
+            TopBankBar(
+                childName = childDisplayLabel(childName, hasUser),
+                refreshing = state.refreshing,
+                refreshEnabled = !state.refreshing && !state.submitting,
+                onRefresh = viewModel::refresh,
+                onSwitchAccountClick = { showSwitchAccountDialog = true },
+                onLocalServerSettingsClick = onLocalServerSettingsClick
+            )
+
+            Box(Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    state.loading && snapshot == null -> {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = BlossomPink)
                         }
                     }
-                }
-                if (state.loading) {
-                    Box(Modifier.fillMaxWidth().height(180.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
+                    state.error != null && snapshot == null -> {
+                        ErrorRetryState(message = state.error.orEmpty(), onRetry = viewModel::refresh)
                     }
-                } else if (snapshot != null) {
-                    val display = snapshot.rewardDisplay()
-                    val featured = display.featured
-                    if (featured != null) {
-                        SectionHeading("正在攒星星的心愿", "特别心愿 · 冲刺中")
-                        BigWishCard(
-                            reward = featured,
-                            imageUrl = state.imageUrls[featured.id],
-                            balance = balance ?: 0,
-                            unavailable = featured.id in snapshot.unavailableOneTimeIds,
-                            actionEnabled = !state.submitting && state.error == null && (state.pendingRequestId == null || state.pendingRewardId == featured.id),
-                            onRedeem = { viewModel.confirmRedeem(featured.id) }
-                        )
-                    }
-                    val ordinary = display.smallWishes
-                    val redeemableCount = ordinary.count { reward ->
-                        reward.redemptionBlockReason(balance, snapshot.unavailableOneTimeIds) == null
-                    }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(Modifier.size(width = 5.dp, height = 30.dp).background(FreshMint, CircleShape))
-                        Column(Modifier.weight(1f)) {
-                            Text("随时可兑换的小心愿", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = SlateInk)
-                            Text("家长准备的 ${ordinary.size} 件奖励，当前可兑换 $redeemableCount 件", fontSize = 13.sp, color = SlateMuted)
-                        }
-                        StatusBadge("$redeemableCount 件可兑换", FreshMintSoft, FreshMintShadow)
-                    }
-                    if (ordinary.isEmpty()) {
-                        RewardPanel { Text("暂时没有可展示的小心愿", Modifier.padding(22.dp), color = SlateMuted) }
-                    }
-                    ordinary.chunked(columns).forEach { row ->
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            row.forEach { reward ->
-                                SmallWishCard(
-                                    reward = reward,
-                                    imageUrl = state.imageUrls[reward.id],
-                                    balance = balance ?: 0,
-                                    unavailable = reward.id in snapshot.unavailableOneTimeIds,
-                                    actionEnabled = !state.submitting && state.error == null && (state.pendingRequestId == null || state.pendingRewardId == reward.id),
-                                    onRedeem = { viewModel.confirmRedeem(reward.id) },
-                                    modifier = Modifier.weight(1f)
+                    snapshot != null -> {
+                        Column(Modifier.fillMaxSize()) {
+                            state.error?.let { err ->
+                                InlineErrorBanner(message = err, onRetry = viewModel::refresh)
+                            }
+                            when (activeTab) {
+                                StarBankTab.WISHES -> WishlistTabContent(
+                                    snapshot = snapshot,
+                                    state = state,
+                                    onRedeem = viewModel::confirmRedeem,
+                                    modifier = Modifier.weight(1f).fillMaxWidth()
+                                )
+                                StarBankTab.BAG -> RedemptionBagTabContent(
+                                    snapshot = snapshot,
+                                    state = state,
+                                    subTab = bagSubTab,
+                                    onSelectSubTab = { bagSubTab = it },
+                                    onUse = viewModel::confirmUse,
+                                    onCancel = viewModel::confirmCancel,
+                                    modifier = Modifier.weight(1f).fillMaxWidth()
                                 )
                             }
-                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
-                        }
-                    }
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(Modifier.size(width = 5.dp, height = 24.dp).background(SlateMuted, CircleShape))
-                        Text("兑换与奖励记录 📜", Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = SlateInk)
-                        Text("诚实守信，努力看得见", fontSize = 12.sp, color = SlateMuted)
-                    }
-                    val records = (snapshot.redemptions
-                        .filter { it.status != RewardRedemptionStatus.CANCELLED }
-                        .map { DisplayRecord(it.redeemedAt, it, null) } +
-                        snapshot.legacyRedemptions.map { DisplayRecord(it.timestamp, null, it) })
-                        .sortedByDescending { it.timestamp }
-                    RewardPanel {
-                        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            if (records.isEmpty()) RecordEmptyState("还没有兑换记录")
-                            records.forEach { item ->
-                                item.redemption?.let { redemption ->
-                                    RedemptionCard(
-                                        redemption = redemption,
-                                        actionsEnabled = !state.submitting && state.error == null && state.pendingRequestId == null,
-                                        onUse = { viewModel.confirmUse(redemption.id) },
-                                        onCancel = { viewModel.confirmCancel(redemption.id) }
-                                    )
-                                }
-                                item.legacy?.let { record ->
-                                    LegacyRedemptionCard(record)
-                                }
-                            }
                         }
                     }
                 }
-                Text(
-                    "🏦 星星银行 · 每一颗星星都见证努力与成长",
-                    Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    fontSize = 11.sp,
-                    color = SlateMuted
-                )
             }
-        }
-    }
-}
 
-private data class DisplayRecord(
-    val timestamp: String,
-    val redemption: RewardRedemption?,
-    val legacy: PointRecord?
-)
-
-@Composable
-private fun RedemptionCard(redemption: RewardRedemption, actionsEnabled: Boolean, onUse: () -> Unit, onCancel: () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (maxWidth < 620.dp && redemption.status == RewardRedemptionStatus.HELD) {
-            Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFFF1F7FC)) {
-                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    RecordSummary(
-                        "🎁", redemption.title, redemption.cost,
-                        "待使用", redemption.redeemedAt.take(10), Modifier.fillMaxWidth()
-                    )
-                    RedemptionActions(actionsEnabled, onUse, onCancel, Modifier.align(Alignment.End))
-                }
-            }
-        } else {
-            RecordRow {
-                RecordSummary(
-                    "🎁", redemption.title, redemption.cost,
-                    if (redemption.status == RewardRedemptionStatus.HELD) "待使用" else "已使用",
-                    redemption.redeemedAt.take(10), Modifier.weight(1f)
-                )
-                if (redemption.status == RewardRedemptionStatus.HELD) {
-                    RedemptionActions(actionsEnabled, onUse, onCancel)
-                }
-            }
+            BottomBankNavBar(
+                activeTab = activeTab,
+                onSelectTab = { activeTab = it }
+            )
         }
     }
 }
 
 @Composable
-private fun LegacyRedemptionCard(record: PointRecord) {
-    RecordRow {
-        RecordSummary(
-            "📜", record.reason, abs(record.amount).takeIf { it > 0 },
-            "旧版兑换 · 状态未知 · 不可取消退星", record.timestamp.take(10), Modifier.weight(1f)
-        )
-    }
-}
-
-@Composable
-private fun RedemptionActions(
-    actionsEnabled: Boolean,
-    onUse: () -> Unit,
-    onCancel: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button(
-            onClick = onUse,
-            enabled = actionsEnabled,
-            shape = CircleShape,
-            modifier = Modifier.height(44.dp),
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF006E2F), contentColor = Color.White)
-        ) {
-            Text("使用", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        }
-        Button(
-            onClick = onCancel,
-            enabled = actionsEnabled,
-            shape = CircleShape,
-            modifier = Modifier.height(44.dp),
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFBE5A34), contentColor = Color.White)
-        ) {
-            Text("取消兑换", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        }
-    }
-}
-
-@Composable
-private fun RecordRow(content: @Composable androidx.compose.foundation.layout.RowScope.() -> Unit) {
-    Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFFF1F7FC)) {
-        Row(
-            Modifier.fillMaxWidth().padding(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            content = content
-        )
-    }
-}
-
-@Composable
-private fun RecordSummary(
-    icon: String,
-    title: String,
-    cost: Int?,
-    status: String,
-    date: String,
-    modifier: Modifier = Modifier
-) {
-    Row(modifier, verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Box(Modifier.size(44.dp).background(FreshMintSoft, RoundedCornerShape(14.dp)), contentAlignment = Alignment.Center) {
-            Text(icon, fontSize = 23.sp)
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    title,
-                    Modifier.weight(1f, fill = false),
-                    fontWeight = FontWeight.Bold,
-                    color = SlateInk,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                if (cost != null) StatusBadge("-$cost ⭐", Color(0xFFE4EDF4), Strawberry)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(
-                    status,
-                    Modifier.weight(1f, fill = false),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (status == "待使用") Color(0xFF006E2F) else SlateMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(date, fontSize = 12.sp, color = SlateMuted)
-            }
-        }
-    }
-}
-
-@Composable
-private fun RecordEmptyState(message: String) {
-    Surface(shape = RoundedCornerShape(18.dp), color = Color(0xFFF1F7FC)) {
-        Text(message, Modifier.fillMaxWidth().padding(20.dp), color = SlateMuted)
-    }
-}
-
-@Composable
-private fun BankHeader(
+private fun TopBankBar(
     childName: String,
-    realPoints: Int?,
-    monthlyEarned: Int?,
-    unavailable: Boolean,
     refreshing: Boolean,
     refreshEnabled: Boolean,
     onRefresh: () -> Unit,
@@ -444,186 +300,388 @@ private fun BankHeader(
     onLocalServerSettingsClick: () -> Unit
 ) {
     Surface(
-        shape = RoundedCornerShape(28.dp),
-        color = Lemon,
-        border = BorderStroke(1.dp, LemonBorder),
-        shadowElevation = 5.dp
+        color = Color.White.copy(alpha = 0.92f),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            Modifier.fillMaxWidth()
-                .background(Brush.linearGradient(listOf(Color(0xFFFFE083), Lemon, Color(0xFFDCE9FF))))
-                .padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val compactHeader = maxWidth < 760.dp
-                if (compactHeader) {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        BankHeaderTitle(childName, Modifier.fillMaxWidth())
-                        BankHeaderActions(
-                            refreshing = refreshing,
-                            refreshEnabled = refreshEnabled,
-                            onRefresh = onRefresh,
-                            onSwitchAccountClick = onSwitchAccountClick,
-                            onLocalServerSettingsClick = onLocalServerSettingsClick,
-                            modifier = Modifier.align(Alignment.End)
+        Column {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(36.dp)
+                            .background(
+                                Brush.linearGradient(listOf(BlossomPink, LavenderLight)),
+                                RoundedCornerShape(11.dp)
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = null,
+                            tint = StarGold,
+                            modifier = Modifier.size(20.dp)
                         )
                     }
-                } else {
-                    Row(
-                        Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        BankHeaderTitle(childName, Modifier.weight(1f))
-                        BankHeaderActions(
-                            refreshing = refreshing,
-                            refreshEnabled = refreshEnabled,
-                            onRefresh = onRefresh,
-                            onSwitchAccountClick = onSwitchAccountClick,
-                            onLocalServerSettingsClick = onLocalServerSettingsClick
+                    Text(
+                        text = "星星银行",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PlumInk
+                    )
+                    if (childName.isNotBlank()) {
+                        StatusBadge(
+                            label = childName,
+                            background = BlossomSoft,
+                            color = BlossomText
                         )
+                    }
+                    LocalServerSettingsLink(onLocalServerSettingsClick)
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onRefresh,
+                        enabled = refreshEnabled,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Hairline),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color.White,
+                            contentColor = PlumSecondary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text(if (refreshing) "刷新中…" else "刷新奖励", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    OutlinedButton(
+                        onClick = onSwitchAccountClick,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, Hairline),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = Color.White,
+                            contentColor = PlumSecondary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Icon(Icons.Filled.SwapHoriz, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.size(6.dp))
+                        Text("切换账号", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                BankBalance(
-                    title = "当前可用零花星",
-                    display = formatStarAmount(realPoints, unavailable),
-                    tag = balanceTagLabel(realPoints),
-                    savings = false,
-                    modifier = Modifier.weight(1f)
-                )
-                BankBalance(
-                    title = "本月累计星星",
-                    display = formatStarAmount(monthlyEarned, unavailable),
-                    tag = "任务与家长调整",
-                    savings = true,
-                    modifier = Modifier.weight(1f)
-                )
-            }
+            HorizontalDivider(thickness = 1.dp, color = Hairline)
         }
     }
 }
 
 @Composable
-private fun BankHeaderTitle(childName: String, modifier: Modifier = Modifier) {
-    Row(
-        modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+private fun BottomBankNavBar(
+    activeTab: StarBankTab,
+    onSelectTab: (StarBankTab) -> Unit
+) {
+    Surface(
+        color = Color.White.copy(alpha = 0.96f),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.85f)) {
-            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.AccountBalance, null, tint = LemonShadow, modifier = Modifier.size(26.dp))
+        Column {
+            HorizontalDivider(thickness = 1.dp, color = Hairline)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(60.dp)
+                    .padding(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BottomTabPill(
+                    selected = activeTab == StarBankTab.WISHES,
+                    icon = Icons.Filled.Storefront,
+                    label = "心愿橱窗",
+                    onClick = { onSelectTab(StarBankTab.WISHES) },
+                    modifier = Modifier.weight(1f)
+                )
+                BottomTabPill(
+                    selected = activeTab == StarBankTab.BAG,
+                    icon = Icons.Filled.CardGiftcard,
+                    label = "我的兑换袋",
+                    onClick = { onSelectTab(StarBankTab.BAG) },
+                    modifier = Modifier.weight(1f)
+                )
             }
-        }
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("星星银行 🏦", fontSize = 26.sp, fontWeight = FontWeight.ExtraBold, color = SlateInk)
-                StatusBadge(childName, Color.White.copy(alpha = 0.9f), SlateInk)
-            }
-            Text("认真积累每一颗星，兑换属于你的心愿礼物吧！", fontSize = 13.sp, color = SlateInk)
         }
     }
 }
 
 @Composable
-private fun BankHeaderActions(
-    refreshing: Boolean,
-    refreshEnabled: Boolean,
-    onRefresh: () -> Unit,
-    onSwitchAccountClick: () -> Unit,
-    onLocalServerSettingsClick: () -> Unit,
+private fun BottomTabPill(
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier,
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
     ) {
-        LocalServerSettingsLink(onLocalServerSettingsClick)
-        OutlinedButton(
-            onClick = onSwitchAccountClick,
+        Surface(
             shape = CircleShape,
-            modifier = Modifier.height(44.dp),
-            contentPadding = PaddingValues(horizontal = 14.dp),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.9f)),
-            colors = ButtonDefaults.outlinedButtonColors(
-                containerColor = Color.White.copy(alpha = 0.72f),
-                contentColor = SlateInk
-            )
+            color = if (selected) BlossomSoft else Color.Transparent
         ) {
-            Icon(Icons.Filled.SwapHoriz, null, modifier = Modifier.size(16.dp))
-            Spacer(Modifier.size(4.dp))
-            Text("切换账号", fontSize = 13.sp, fontWeight = FontWeight.Bold)
-        }
-        Box(Modifier.padding(bottom = 3.dp).background(Color(0xFF005321), CircleShape)) {
-            Button(
-                onClick = onRefresh,
-                enabled = refreshEnabled,
-                shape = CircleShape,
-                modifier = Modifier.height(44.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = Color(0xFF006E2F),
-                    contentColor = Color.White,
-                    disabledContainerColor = Color(0xFF006E2F),
-                    disabledContentColor = Color.White
-                )
+            Row(
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(if (refreshing) "刷新中…" else "刷新奖励", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = if (selected) BlossomText else PlumMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = label,
+                    fontSize = 14.sp,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                    color = if (selected) BlossomText else PlumMuted
+                )
             }
         }
     }
 }
 
 @Composable
-private fun BankBalance(
-    title: String,
-    display: StarAmountDisplay,
-    tag: String,
-    savings: Boolean,
-    modifier: Modifier
+private fun WishlistTabContent(
+    snapshot: RewardSnapshot,
+    state: RewardUiState,
+    onRedeem: (String) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val alertColor = Color(0xFFD32F2F)
-    val isAlert = display.isNegative
-    val iconContainer = when {
-        isAlert -> StrawberrySoft
-        savings -> StrawberrySoft
-        else -> Lemon
-    }
-    val iconTint = when {
-        isAlert -> alertColor
-        savings -> Strawberry
-        else -> LemonShadow
-    }
-    val tagColor = when {
-        isAlert -> alertColor
-        savings -> Strawberry
-        else -> FreshMintShadow
-    }
-    Surface(modifier, shape = RoundedCornerShape(20.dp), color = Color.White, shadowElevation = 2.dp) {
-        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            Surface(shape = CircleShape, color = iconContainer) {
-                Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
-                    Icon(if (savings) Icons.Filled.Savings else Icons.Filled.Star, null, tint = iconTint, modifier = Modifier.size(27.dp))
-                }
-            }
-            Column {
-                Text(title, fontSize = 12.sp, color = SlateMuted)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        display.text,
-                        fontSize = 31.sp,
-                        fontWeight = FontWeight.ExtraBold,
-                        color = if (isAlert) alertColor else SlateInk
+    val balance = snapshot.balance
+    val display = snapshot.rewardDisplay()
+    val featured = display.featured
+    val ordinary = display.smallWishes
+
+    BoxWithConstraints(modifier) {
+        val contentWidth = maxWidth - 44.dp
+        val wideHero = maxWidth >= 660.dp
+        val columns = when {
+            contentWidth >= 880.dp -> 4
+            contentWidth >= 560.dp -> 3
+            contentWidth >= 360.dp -> 2
+            else -> 1
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            if (wideHero) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    StarWalletCard(
+                        balanceDisplay = formatStarAmount(balance, state.error != null),
+                        balanceTag = balanceTagLabel(balance),
+                        monthlyDisplay = formatStarAmount(snapshot.monthlyEarned, state.error != null),
+                        modifier = Modifier.weight(0.38f)
                     )
-                    if (display.showStarUnit) {
-                        Text(" 颗 ⭐", fontSize = 13.sp, color = if (isAlert) alertColor else LemonShadow)
+                    if (featured != null) {
+                        BigWishCard(
+                            reward = featured,
+                            imageUrl = state.imageUrls[featured.id],
+                            balance = balance,
+                            unavailable = featured.id in snapshot.unavailableOneTimeIds,
+                            actionEnabled = !state.submitting && state.error == null &&
+                                (state.pendingRequestId == null || state.pendingRewardId == featured.id),
+                            onRedeem = { onRedeem(featured.id) },
+                            modifier = Modifier.weight(0.62f)
+                        )
+                    } else {
+                        BigWishEmptyCard(modifier = Modifier.weight(0.62f))
                     }
                 }
-                Text(tag, fontSize = 10.sp, fontWeight = if (isAlert) FontWeight.Bold else FontWeight.Normal, color = tagColor)
+            } else {
+                StarWalletCard(
+                    balanceDisplay = formatStarAmount(balance, state.error != null),
+                    balanceTag = balanceTagLabel(balance),
+                    monthlyDisplay = formatStarAmount(snapshot.monthlyEarned, state.error != null),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (featured != null) {
+                    BigWishCard(
+                        reward = featured,
+                        imageUrl = state.imageUrls[featured.id],
+                        balance = balance,
+                        unavailable = featured.id in snapshot.unavailableOneTimeIds,
+                        actionEnabled = !state.submitting && state.error == null &&
+                            (state.pendingRequestId == null || state.pendingRewardId == featured.id),
+                        onRedeem = { onRedeem(featured.id) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("心愿橱窗", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = PlumInk)
+                Text("挑选喜欢的礼物，用星星直接兑换", fontSize = 12.sp, color = PlumMuted)
+            }
+
+            if (ordinary.isEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = Color.White,
+                    border = BorderStroke(1.dp, Hairline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        "暂时没有可展示的小心愿",
+                        modifier = Modifier.padding(24.dp),
+                        color = PlumMuted
+                    )
+                }
+            } else {
+                ordinary.chunked(columns).forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        row.forEach { reward ->
+                            SmallWishCard(
+                                reward = reward,
+                                imageUrl = state.imageUrls[reward.id],
+                                balance = balance,
+                                unavailable = reward.id in snapshot.unavailableOneTimeIds,
+                                actionEnabled = !state.submitting && state.error == null &&
+                                    (state.pendingRequestId == null || state.pendingRewardId == reward.id),
+                                onRedeem = { onRedeem(reward.id) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StarWalletCard(
+    balanceDisplay: StarAmountDisplay,
+    balanceTag: String,
+    monthlyDisplay: StarAmountDisplay,
+    modifier: Modifier = Modifier
+) {
+    val isNeg = balanceDisplay.isNegative
+    val bgBrush = if (isNeg) {
+        Brush.linearGradient(listOf(RoseAlertSoft, RoseAlertMid))
+    } else {
+        Brush.linearGradient(listOf(BlossomSoft, LavenderSoft, LavenderWash))
+    }
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(
+            1.dp,
+            if (isNeg) RoseAlert.copy(alpha = 0.25f) else BlossomPink.copy(alpha = 0.16f)
+        ),
+        shadowElevation = 4.dp
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(bgBrush)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "可用零花星",
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isNeg) RoseAlertInk else PlumSecondary
+                )
+                if (isNeg) {
+                    StatusBadge(balanceTag, RoseAlert, Color.White)
+                }
+            }
+            Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = balanceDisplay.text,
+                    fontSize = 34.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (isNeg) RoseAlertInk else PlumDeep
+                )
+                if (balanceDisplay.showStarUnit) {
+                    Text(
+                        text = "颗 ⭐",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isNeg) RoseAlert else BlossomDeep,
+                        modifier = Modifier.padding(bottom = 5.dp)
+                    )
+                }
+            }
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = Color.White.copy(alpha = 0.78f),
+                border = BorderStroke(1.dp, Color.White)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text("本月累计星星", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = PlumInk)
+                        Text("任务与家长调整", fontSize = 10.sp, color = PlumMuted)
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = monthlyDisplay.text,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (monthlyDisplay.isNegative) RoseAlert else MintText
+                        )
+                        if (monthlyDisplay.showStarUnit) {
+                            Text(
+                                text = " 颗 ⭐",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (monthlyDisplay.isNegative) RoseAlert else MintText
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -636,89 +694,121 @@ private fun BigWishCard(
     balance: Int,
     unavailable: Boolean,
     actionEnabled: Boolean,
-    onRedeem: () -> Unit
+    onRedeem: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val progress = (balance.toFloat() / reward.cost.coerceAtLeast(1)).coerceIn(0f, 1f)
+    val numerator = bigWishProgressNumerator(balance, reward.cost)
+    val progress = (numerator.toFloat() / reward.cost.coerceAtLeast(1)).coerceIn(0f, 1f)
     val blockReason = reward.redemptionBlockReason(balance, if (unavailable) setOf(reward.id) else emptySet())
-    Surface(shape = RoundedCornerShape(25.dp), color = Color.White, shadowElevation = 10.dp) {
-        BoxWithConstraints(Modifier.fillMaxWidth().padding(20.dp)) {
-            if (maxWidth < 620.dp) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    RewardCover(reward, imageUrl, Modifier.fillMaxWidth().height(170.dp))
-                    BigWishDetails(reward, balance, progress, blockReason, actionEnabled, onRedeem)
+    val diff = reward.cost - balance
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(22.dp),
+        color = Color.White,
+        border = BorderStroke(1.dp, Hairline),
+        shadowElevation = 3.dp
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RewardImage(
+                title = reward.title,
+                imageKey = reward.id,
+                imagePath = reward.imagePath,
+                imageUrl = imageUrl,
+                modifier = Modifier
+                    .size(112.dp)
+                    .clip(RoundedCornerShape(16.dp))
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = reward.title,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PlumInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    StatusBadge("终极目标 · 大心愿", LavenderSoft, LavenderText)
                 }
-            } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(22.dp), verticalAlignment = Alignment.CenterVertically) {
-                    RewardCover(reward, imageUrl, Modifier.size(width = 224.dp, height = 184.dp))
-                    Box(Modifier.weight(1f)) {
-                        BigWishDetails(reward, balance, progress, blockReason, actionEnabled, onRedeem)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("当前攒星进度", fontSize = 12.sp, color = PlumSecondary)
+                    Text(
+                        "$numerator / ${reward.cost} 颗",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PlumInk
+                    )
+                }
+                GradientProgressBar(
+                    progress = progress,
+                    brush = Brush.horizontalGradient(listOf(BlossomPink, Lavender)),
+                    height = 8.dp
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val hintText = when {
+                        balance < 0 -> "还差 $diff 颗星星（当前欠星暂不可兑换）"
+                        blockReason == null -> "星星已攒够，可以立刻兑换啦！"
+                        else -> blockReason
+                    }
+                    Text(
+                        text = hintText,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = when {
+                            balance < 0 -> RoseAlert
+                            blockReason == null -> MintText
+                            else -> PlumSecondary
+                        },
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                    )
+                    Button(
+                        onClick = onRedeem,
+                        enabled = actionEnabled && blockReason == null,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BlossomDeep,
+                            contentColor = Color.White,
+                            disabledContainerColor = SurfaceMuted,
+                            disabledContentColor = PlumMuted
+                        ),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                    ) {
+                        Text(
+                            text = when {
+                                balance < 0 -> "欠星不可兑"
+                                blockReason == null -> "立即兑换 (${reward.cost} ⭐)"
+                                diff > 0 -> "还差 $diff ⭐"
+                                else -> "暂不可兑"
+                            },
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun RewardCover(reward: Reward, imageUrl: String?, modifier: Modifier) {
-    Box(modifier.clip(RoundedCornerShape(20.dp)), contentAlignment = Alignment.Center) {
-        RewardImage(reward, imageUrl)
-        Box(Modifier.fillMaxSize().padding(9.dp), contentAlignment = Alignment.TopStart) {
-            Surface(shape = CircleShape, color = Color.White.copy(alpha = 0.92f)) {
-                Text(
-                    "特别心愿 🌟",
-                    Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                    fontSize = 11.sp,
-                    color = Strawberry,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun BigWishDetails(
-    reward: Reward,
-    balance: Int,
-    progress: Float,
-    blockReason: String?,
-    actionEnabled: Boolean,
-    onRedeem: () -> Unit
-) {
-    val numerator = bigWishProgressNumerator(balance, reward.cost)
-    Column(verticalArrangement = Arrangement.spacedBy(11.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(
-                reward.title,
-                Modifier.weight(1f),
-                fontSize = 19.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = SlateInk,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text("⭐ ${reward.cost} 颗", Modifier.padding(start = 8.dp), color = LemonShadow, fontWeight = FontWeight.Bold)
-        }
-        Text(reward.description.orEmpty(), fontSize = 13.sp, color = SlateMuted)
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                "收集进度：$numerator / ${reward.cost} 颗",
-                Modifier.weight(1f),
-                color = SlateInk,
-                fontWeight = FontWeight.Bold
-            )
-            Text("${(progress * 100).toInt()}%", color = Strawberry, fontWeight = FontWeight.ExtraBold, fontSize = 18.sp)
-        }
-        LinearProgressIndicator(
-            progress = { progress },
-            modifier = Modifier.fillMaxWidth().height(24.dp).clip(CircleShape),
-            color = FreshMint,
-            trackColor = SkyBlueSoft
-        )
-        val status = blockReason ?: "星星已攒够，可以兑换啦！"
-        Text(status, color = if (blockReason == null) FreshMintShadow else Strawberry)
-        if (blockReason == null) Button(onClick = onRedeem, enabled = actionEnabled) { Text("兑换奖励") }
     }
 }
 
@@ -730,64 +820,124 @@ private fun SmallWishCard(
     unavailable: Boolean,
     actionEnabled: Boolean,
     onRedeem: () -> Unit,
-    modifier: Modifier
+    modifier: Modifier = Modifier
 ) {
     val blockReason = reward.redemptionBlockReason(balance, if (unavailable) setOf(reward.id) else emptySet())
+    val canRedeem = blockReason == null
+    val numerator = bigWishProgressNumerator(balance, reward.cost)
+    val progress = (numerator.toFloat() / reward.cost.coerceAtLeast(1)).coerceIn(0f, 1f)
     val status = when {
-        blockReason == null -> "可兑换"
+        canRedeem -> "可兑换"
         !reward.repeatable && unavailable -> "已兑完"
-        balance < reward.cost -> "星星不足"
+        balance < 0 -> "欠星"
+        balance < reward.cost -> "差 ${reward.cost - balance} 颗"
         else -> "暂不可兑"
     }
-    Surface(modifier, shape = RoundedCornerShape(24.dp), color = Color.White, shadowElevation = 5.dp) {
-        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.fillMaxWidth().height(128.dp)) {
-                RewardImage(reward, imageUrl, Modifier.fillMaxSize().clip(RoundedCornerShape(16.dp)))
-                Box(Modifier.fillMaxSize().padding(8.dp), contentAlignment = Alignment.TopEnd) {
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = Color.White,
+        border = BorderStroke(1.dp, Hairline),
+        shadowElevation = 2.dp
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(4f / 3f)
+            ) {
+                RewardImage(
+                    title = reward.title,
+                    imageKey = reward.id,
+                    imagePath = reward.imagePath,
+                    imageUrl = imageUrl,
+                    modifier = Modifier.fillMaxSize()
+                )
+                Box(
+                    modifier = Modifier.fillMaxSize().padding(8.dp),
+                    contentAlignment = Alignment.TopEnd
+                ) {
                     StatusBadge(
-                        status,
-                        if (blockReason == null) FreshMintSoft else StrawberrySoft,
-                        if (blockReason == null) FreshMintShadow else Strawberry
+                        label = status,
+                        background = if (canRedeem) MintSoft.copy(alpha = 0.94f) else Color.White.copy(alpha = 0.92f),
+                        color = if (canRedeem) MintText else if (balance < 0) RoseAlert else PlumSecondary
                     )
                 }
             }
-            Text(
-                reward.title,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.ExtraBold,
-                color = SlateInk,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                reward.description.orEmpty(),
-                fontSize = 12.sp,
-                color = SlateMuted,
-                minLines = 2,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
-            Row(
-                Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text("⭐ ${reward.cost} 星", Modifier.weight(1f), fontSize = 14.sp, color = LemonShadow, fontWeight = FontWeight.ExtraBold)
-                Box(Modifier.padding(bottom = 3.dp).background(Color(0xFF005321), CircleShape)) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = reward.title,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PlumInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = reward.description.orEmpty().ifBlank { "完成任务攒星星即可兑换" },
+                        fontSize = 11.sp,
+                        color = PlumMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text("进度", fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = PlumSecondary)
+                        Text(
+                            "$numerator / ${reward.cost} 颗",
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PlumSecondary
+                        )
+                    }
+                    GradientProgressBar(
+                        progress = progress,
+                        brush = if (canRedeem) {
+                            Brush.horizontalGradient(listOf(MintLight, Mint))
+                        } else {
+                            Brush.horizontalGradient(listOf(BlossomPink, Lavender))
+                        },
+                        height = 5.dp
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "${reward.cost} ★",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = BlossomText
+                    )
                     Button(
                         onClick = onRedeem,
-                        enabled = actionEnabled && blockReason == null,
-                        modifier = Modifier.padding(bottom = 3.dp).height(40.dp),
+                        enabled = actionEnabled && canRedeem,
                         shape = CircleShape,
-                        contentPadding = PaddingValues(horizontal = 12.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = Color(0xFF006E2F),
+                            containerColor = BlossomDeep,
                             contentColor = Color.White,
-                            disabledContainerColor = Color(0xFF899B90),
-                            disabledContentColor = Color.White
-                        )
+                            disabledContainerColor = SurfaceMuted,
+                            disabledContentColor = PlumMuted
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.height(32.dp)
                     ) {
-                        Text("立即兑换", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Text("兑换", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -796,15 +946,487 @@ private fun SmallWishCard(
 }
 
 @Composable
-private fun RewardImage(reward: Reward, imageUrl: String?, modifier: Modifier = Modifier.fillMaxSize()) {
-    var displayedPainter by remember(reward.id, reward.imagePath, imageUrl == null) {
+private fun RedemptionBagTabContent(
+    snapshot: RewardSnapshot,
+    state: RewardUiState,
+    subTab: BagSubTab,
+    onSelectSubTab: (BagSubTab) -> Unit,
+    onUse: (String) -> Unit,
+    onCancel: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val rewardById = remember(snapshot.rewards) { snapshot.rewards.associateBy { it.id } }
+    val pendingList = remember(snapshot.redemptions) {
+        snapshot.redemptions
+            .filter { it.status == RewardRedemptionStatus.HELD }
+            .sortedByDescending { it.redeemedAt }
+    }
+    val historyRecords = remember(snapshot.redemptions, snapshot.legacyRedemptions) {
+        (snapshot.redemptions
+            .filter { it.status != RewardRedemptionStatus.HELD }
+            .map { DisplayRecord(it.redeemedAt, it, null) } +
+            snapshot.legacyRedemptions.map { DisplayRecord(it.timestamp, null, it) })
+            .sortedByDescending { it.timestamp }
+    }
+
+    BoxWithConstraints(modifier) {
+        val columns = if (maxWidth >= 660.dp) 2 else 1
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 22.dp, vertical = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = SurfaceMuted
+                ) {
+                    Row(Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        BagSubTabChip(
+                            label = "待使用",
+                            selected = subTab == BagSubTab.PENDING,
+                            onClick = { onSelectSubTab(BagSubTab.PENDING) }
+                        )
+                        BagSubTabChip(
+                            label = "历史记录",
+                            selected = subTab == BagSubTab.HISTORY,
+                            onClick = { onSelectSubTab(BagSubTab.HISTORY) }
+                        )
+                    }
+                }
+                Text(
+                    text = if (subTab == BagSubTab.PENDING) {
+                        "待使用心愿支持「使用」或「取消兑换」退星"
+                    } else {
+                        "已使用、已取消及旧版只读兑换记录"
+                    },
+                    fontSize = 12.sp,
+                    color = PlumMuted
+                )
+            }
+
+            if (subTab == BagSubTab.PENDING) {
+                if (pendingList.isEmpty()) {
+                    BagEmptyState("还没有待使用的兑换心愿，快去心愿橱窗挑一个吧")
+                } else {
+                    val actionsEnabled = !state.submitting && state.error == null && state.pendingRequestId == null
+                    pendingList.chunked(columns).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            row.forEach { redemption ->
+                                val reward = rewardById[redemption.rewardId]
+                                BagPendingCard(
+                                    redemption = redemption,
+                                    imagePath = reward?.imagePath,
+                                    imageUrl = state.imageUrls[redemption.rewardId],
+                                    actionsEnabled = actionsEnabled,
+                                    onUse = { onUse(redemption.id) },
+                                    onCancel = { onCancel(redemption.id) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            } else {
+                if (historyRecords.isEmpty()) {
+                    BagEmptyState("还没有历史兑换记录")
+                } else {
+                    historyRecords.chunked(columns).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            row.forEach { item ->
+                                item.redemption?.let { redemption ->
+                                    val reward = rewardById[redemption.rewardId]
+                                    BagHistoryCard(
+                                        title = redemption.title,
+                                        subtitle = "消耗 ${redemption.cost} ★ · ${redemption.redeemedAt.take(10)}",
+                                        statusLabel = when (redemption.status) {
+                                            RewardRedemptionStatus.USED -> "已使用"
+                                            RewardRedemptionStatus.CANCELLED -> "已取消（已退星）"
+                                            RewardRedemptionStatus.HELD -> "待使用"
+                                        },
+                                        statusBg = if (redemption.status == RewardRedemptionStatus.USED) LavenderSoft else SurfaceMuted,
+                                        statusColor = if (redemption.status == RewardRedemptionStatus.USED) LavenderText else PlumSecondary,
+                                        imageKey = redemption.rewardId,
+                                        imagePath = reward?.imagePath,
+                                        imageUrl = state.imageUrls[redemption.rewardId],
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                item.legacy?.let { record ->
+                                    val cost = abs(record.amount).takeIf { it > 0 }
+                                    BagHistoryCard(
+                                        title = record.reason,
+                                        subtitle = buildString {
+                                            if (cost != null) append("消耗 $cost ★ · ")
+                                            append(record.timestamp.take(10))
+                                        },
+                                        statusLabel = "旧版只读 · 不可退星",
+                                        statusBg = BlossomSoft,
+                                        statusColor = BlossomText,
+                                        imageKey = record.id,
+                                        imagePath = null,
+                                        imageUrl = null,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            repeat(columns - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BagSubTabChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) Color.White else Color.Transparent,
+        shadowElevation = if (selected) 2.dp else 0.dp,
+        modifier = Modifier.clickable(onClick = onClick)
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 18.dp, vertical = 7.dp),
+            fontSize = 13.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            color = if (selected) PlumInk else PlumSecondary
+        )
+    }
+}
+
+@Composable
+private fun BagPendingCard(
+    redemption: RewardRedemption,
+    imagePath: String?,
+    imageUrl: String?,
+    actionsEnabled: Boolean,
+    onUse: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        color = Color.White,
+        border = BorderStroke(1.dp, Hairline),
+        shadowElevation = 2.dp
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RewardImage(
+                title = redemption.title,
+                imageKey = redemption.rewardId,
+                imagePath = imagePath,
+                imageUrl = imageUrl,
+                modifier = Modifier
+                    .size(104.dp)
+                    .clip(RoundedCornerShape(16.dp))
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = redemption.title,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PlumInk,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "消耗 ${redemption.cost} ★ · ${redemption.redeemedAt.take(10)}",
+                        fontSize = 12.sp,
+                        color = PlumMuted
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onCancel,
+                        enabled = actionsEnabled,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = RoseAlertSoft,
+                            contentColor = RoseAlert,
+                            disabledContainerColor = SurfaceMuted,
+                            disabledContentColor = PlumMuted
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Text("取消兑换", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(
+                        onClick = onUse,
+                        enabled = actionsEnabled,
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Mint,
+                            contentColor = Color.White,
+                            disabledContainerColor = SurfaceMuted,
+                            disabledContentColor = PlumMuted
+                        ),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                        modifier = Modifier.width(96.dp).height(34.dp)
+                    ) {
+                        Text("使用", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BagHistoryCard(
+    title: String,
+    subtitle: String,
+    statusLabel: String,
+    statusBg: Color,
+    statusColor: Color,
+    imageKey: String,
+    imagePath: String?,
+    imageUrl: String?,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(20.dp),
+        color = Color.White,
+        border = BorderStroke(1.dp, Hairline),
+        shadowElevation = 2.dp
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RewardImage(
+                title = title,
+                imageKey = imageKey,
+                imagePath = imagePath,
+                imageUrl = imageUrl,
+                modifier = Modifier
+                    .size(104.dp)
+                    .clip(RoundedCornerShape(16.dp))
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text(
+                        text = title,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = PlumInk,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(text = subtitle, fontSize = 12.sp, color = PlumMuted)
+                }
+                StatusBadge(label = statusLabel, background = statusBg, color = statusColor)
+            }
+        }
+    }
+}
+
+@Composable
+private fun BigWishEmptyCard(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(22.dp),
+        color = Color.White,
+        border = BorderStroke(1.dp, Hairline),
+        shadowElevation = 2.dp
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 28.dp),
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(72.dp)
+                    .background(
+                        Brush.linearGradient(listOf(BlossomSoft, LavenderSoft)),
+                        RoundedCornerShape(18.dp)
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CardGiftcard,
+                    contentDescription = null,
+                    tint = BlossomPink,
+                    modifier = Modifier.size(34.dp)
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "暂无进行中的大心愿",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = PlumInk
+                )
+                Text(
+                    text = "当前未设置大心愿，或已被兑换/占用，去下方心愿橱窗挑一个喜欢的小礼物吧",
+                    fontSize = 12.sp,
+                    color = PlumMuted
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun BagEmptyState(message: String) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = Color.White,
+        border = BorderStroke(1.dp, Hairline),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp, horizontal = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(message, fontSize = 14.sp, color = PlumMuted)
+        }
+    }
+}
+
+@Composable
+private fun ErrorRetryState(message: String, onRetry: () -> Unit) {
+    Box(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = Color.White,
+            border = BorderStroke(1.dp, Hairline),
+            shadowElevation = 4.dp
+        ) {
+            Column(
+                modifier = Modifier.padding(28.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.ErrorOutline,
+                    contentDescription = null,
+                    tint = RoseAlert,
+                    modifier = Modifier.size(44.dp)
+                )
+                Text("星星银行暂时连不上啦", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = PlumInk)
+                Text(message, fontSize = 13.sp, color = PlumSecondary)
+                Button(
+                    onClick = onRetry,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = BlossomDeep)
+                ) {
+                    Text("重新加载奖励")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlineErrorBanner(message: String, onRetry: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 6.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = RoseAlertSoft,
+        border = BorderStroke(1.dp, RoseAlert.copy(alpha = 0.25f))
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(message, color = RoseAlertInk, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            TextButton(onClick = onRetry) { Text("重试", color = RoseAlert, fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+@Composable
+private fun GradientProgressBar(
+    progress: Float,
+    brush: Brush,
+    height: androidx.compose.ui.unit.Dp
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(CircleShape)
+            .background(SurfaceMuted)
+    ) {
+        if (progress > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth(progress.coerceIn(0f, 1f))
+                    .height(height)
+                    .clip(CircleShape)
+                    .background(brush)
+            )
+        }
+    }
+}
+
+private data class DisplayRecord(
+    val timestamp: String,
+    val redemption: RewardRedemption?,
+    val legacy: PointRecord?
+)
+
+@Composable
+private fun RewardImage(
+    title: String,
+    imageKey: String,
+    imagePath: String?,
+    imageUrl: String?,
+    modifier: Modifier = Modifier.fillMaxSize()
+) {
+    var displayedPainter by remember(imageKey, imagePath, imageUrl == null) {
         mutableStateOf<Painter?>(null)
     }
-    Box(modifier.background(Color(0xFFF2F2F2)), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = modifier.background(
+            Brush.linearGradient(listOf(BlossomSoft.copy(alpha = 0.65f), LavenderSoft.copy(alpha = 0.65f)))
+        ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = Icons.Filled.CardGiftcard,
+            contentDescription = null,
+            tint = BlossomPink.copy(alpha = 0.45f),
+            modifier = Modifier.size(34.dp)
+        )
         displayedPainter?.let { painter ->
             Image(
-                painter,
-                contentDescription = "${reward.title}的奖励图片",
+                painter = painter,
+                contentDescription = "${title}的奖励图片",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop
             )
@@ -818,30 +1440,5 @@ private fun RewardImage(reward: Reward, imageUrl: String?, modifier: Modifier = 
                 modifier = Modifier.fillMaxSize().alpha(0f)
             )
         }
-    }
-}
-
-@Composable
-private fun SectionHeading(title: String, tag: String) {
-    Row(
-        Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Box(Modifier.size(width = 5.dp, height = 24.dp).background(Strawberry, CircleShape))
-        Text(title, modifier = Modifier.weight(1f), fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = SlateInk)
-        StatusBadge(tag, StrawberrySoft, Strawberry)
-    }
-}
-
-@Composable
-private fun RewardPanel(content: @Composable () -> Unit) {
-    Surface(
-        shape = RoundedCornerShape(25.dp),
-        color = Color.White,
-        border = BorderStroke(1.dp, LemonBorder.copy(alpha = 0.55f)),
-        shadowElevation = 2.dp
-    ) {
-        Column { content() }
     }
 }

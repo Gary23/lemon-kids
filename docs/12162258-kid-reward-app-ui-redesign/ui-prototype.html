@@ -1,0 +1,1226 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>星星银行 · 全新设计语言可交互效果图</title>
+  <style>
+    :root {
+      --bg-page: #FDF9FB;
+      --surface: #FFFFFF;
+      --surface-muted: #F8F1F6;
+      --ink: #2D1B36;
+      --ink-secondary: #6B4F75;
+      --ink-muted: #9D85A6;
+      --accent: #EC4899;
+      --accent-deep: #DB2777;
+      --accent-soft: #FCE7F3;
+      --accent-text: #BE185D;
+      --lavender: #A855F7;
+      --lavender-soft: #F3E8FF;
+      --gold: #F59E0B;
+      --gold-text: #B45309;
+      --emerald: #10B981;
+      --rose: #F43F5E;
+      --rose-soft: #FFF1F2;
+      --hairline: rgba(157, 23, 77, 0.08);
+      --shadow-sm: 0 2px 10px rgba(157, 23, 77, 0.05);
+      --shadow-md: 0 8px 24px rgba(157, 23, 77, 0.08);
+      --shadow-lg: 0 16px 40px rgba(45, 27, 54, 0.14);
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "PingFang SC", "Hiragino Sans GB", sans-serif;
+      color: var(--ink);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* 原型调试控制台 */
+    .proto-bar {
+      width: 100%;
+      background: #0F172A;
+      border-radius: 12px;
+      padding: 8px 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      color: #F8FAFC;
+      font-size: 11px;
+    }
+    .proto-group { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+    .proto-label { color: #64748B; font-weight: 600; margin-right: 2px; }
+    .proto-btn {
+      background: rgba(255, 255, 255, 0.08);
+      color: #CBD5E1;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 8px;
+      padding: 4px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all .15s ease;
+    }
+    .proto-btn:hover { background: rgba(255, 255, 255, 0.15); color: #FFF; }
+    .proto-btn.active {
+      background: #F59E0B;
+      color: #0F172A;
+      border-color: #F59E0B;
+    }
+
+    /* 平板横屏画框 */
+    .tablet-frame {
+      width: 100%;
+      height: 620px;
+      background: #111827;
+      border-radius: 24px;
+      padding: 8px;
+      box-shadow: inset 0 0 0 1px rgba(255,255,255,0.12);
+      display: flex;
+    }
+    .app-screen {
+      flex: 1;
+      background: var(--bg-page);
+      border-radius: 17px;
+      overflow: hidden;
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* 顶部栏：极简通透 */
+    .top-bar {
+      height: 54px;
+      padding: 0 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      background: rgba(255, 255, 255, 0.85);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--hairline);
+      flex-shrink: 0;
+    }
+    .brand-left { display: flex; align-items: center; gap: 10px; }
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 11px;
+      background: linear-gradient(135deg, #F472B6, #C084FC);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 3px 8px rgba(236, 72, 153, 0.25);
+    }
+    .brand-title-row { display: flex; align-items: center; gap: 8px; }
+    .brand-title { font-size: 16px; font-weight: 700; letter-spacing: -0.3px; color: var(--ink); }
+    .child-pill {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 9px;
+      border-radius: 99px;
+    }
+    .local-pill {
+      background: #EFF6FF;
+      color: #2563EB;
+      padding: 2px 8px;
+      border-radius: 99px;
+      font-size: 10px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .top-actions { display: flex; align-items: center; gap: 8px; }
+    .icon-btn {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      box-shadow: var(--shadow-sm);
+      color: var(--ink-secondary);
+      border-radius: 10px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all .15s ease;
+    }
+    .icon-btn:hover { background: #F8FAFC; color: var(--ink); }
+    .btn-refresh-spin svg { animation: spin .6s linear; }
+    @keyframes spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+
+    /* 主体滚动区 */
+    .page-body {
+      flex: 1;
+      overflow-y: auto;
+      padding: 16px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    /* ============ 上半区：星库资产卡（左） + 大心愿（右） ============ */
+    .hero-row {
+      display: grid;
+      grid-template-columns: 265px 1fr;
+      gap: 14px;
+      align-items: stretch;
+      flex-shrink: 0;
+    }
+
+    /* 柔粉薰衣草丝滑星库钱包卡 */
+    .wallet-card {
+      background: linear-gradient(145deg, #FCE7F3 0%, #F3E8FF 58%, #EDE9FE 100%);
+      border: 1px solid rgba(236, 72, 153, 0.16);
+      color: var(--ink);
+      border-radius: 20px;
+      padding: 16px 18px;
+      box-shadow: var(--shadow-md);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+      position: relative;
+      overflow: hidden;
+    }
+    .wallet-card::after {
+      content: "";
+      position: absolute;
+      width: 120px;
+      height: 120px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(244, 114, 182, 0.22), transparent 70%);
+      top: -30px;
+      right: -30px;
+      pointer-events: none;
+    }
+    .wallet-card.negative {
+      background: linear-gradient(145deg, #FFE4E6 0%, #FECDD3 100%);
+      border-color: rgba(244, 63, 94, 0.22);
+      color: #881337;
+    }
+    .wallet-top { display: flex; justify-content: space-between; align-items: center; }
+    .wallet-label { font-size: 12px; font-weight: 600; color: var(--ink-secondary); }
+    .wallet-card.negative .wallet-label { color: #9F1239; }
+    .debt-badge {
+      background: #E11D48;
+      color: #FFF;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 99px;
+    }
+    .wallet-balance {
+      font-size: 30px;
+      font-weight: 800;
+      letter-spacing: -0.6px;
+      font-variant-numeric: tabular-nums;
+      display: flex;
+      align-items: baseline;
+      gap: 6px;
+      color: #581C87;
+    }
+    .wallet-balance .unit { font-size: 14px; font-weight: 700; color: #DB2777; }
+    .wallet-card.negative .wallet-balance { color: #881337; }
+    .wallet-card.negative .wallet-balance .unit { color: #BE123C; }
+    .wallet-month {
+      background: rgba(255, 255, 255, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.9);
+      border-radius: 12px;
+      padding: 8px 11px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .month-meta { display: flex; flex-direction: column; gap: 1px; }
+    .month-title { font-size: 11px; font-weight: 600; color: var(--ink); }
+    .month-sub { font-size: 10px; color: var(--ink-muted); }
+    .month-val { font-size: 13px; font-weight: 700; color: #059669; font-variant-numeric: tabular-nums; }
+    .month-val.neg { color: #E11D48; }
+
+    /* 右侧大心愿卡：精品橱窗风格 */
+    .big-wish-card {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      box-shadow: var(--shadow-sm);
+      border-radius: 20px;
+      padding: 14px 16px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+    }
+    .big-wish-square {
+      width: 104px;
+      height: 104px;
+      border-radius: 16px;
+      background: linear-gradient(135deg, #FDF2F8, #F3E8FF);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .big-wish-body {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+    }
+    .big-wish-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .big-wish-title { font-size: 17px; font-weight: 700; color: var(--ink); letter-spacing: -0.2px; }
+    .tag-goal {
+      background: var(--lavender-soft);
+      color: #7E22CE;
+      font-size: 10px;
+      font-weight: 700;
+      padding: 3px 9px;
+      border-radius: 99px;
+      white-space: nowrap;
+    }
+    .prog-row {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    .prog-track {
+      height: 8px;
+      background: var(--surface-muted);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .prog-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #F472B6, #A855F7);
+      border-radius: 99px;
+      transition: width .35s ease;
+    }
+    .big-wish-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 2px;
+    }
+    .prog-hint { font-size: 12px; font-weight: 600; color: var(--ink-secondary); }
+    .prog-hint.ready { color: #059669; }
+    .prog-hint.debt { color: #E11D48; }
+
+    .btn-cta {
+      background: linear-gradient(135deg, #EC4899, #DB2777);
+      color: #FFFFFF;
+      border: none;
+      border-radius: 99px;
+      padding: 8px 16px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: opacity .15s ease;
+    }
+    .btn-cta:hover:not(:disabled) { opacity: 0.9; }
+    .btn-cta:disabled {
+      background: var(--surface-muted);
+      color: var(--ink-muted);
+      cursor: not-allowed;
+    }
+
+    .big-wish-hidden {
+      background: var(--surface);
+      border: 1px dashed #CBD5E1;
+      border-radius: 20px;
+      padding: 18px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      color: var(--ink-secondary);
+      font-size: 12px;
+      line-height: 1.6;
+    }
+
+    /* ============ 下半区：电商级 1:1 正方形图片商品网格 ============ */
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+    }
+    .section-title { font-size: 15px; font-weight: 700; color: var(--ink); letter-spacing: -0.2px; }
+    .section-sub { font-size: 11px; color: var(--ink-muted); font-weight: 500; }
+
+    .shop-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+    }
+    .shop-card {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: var(--shadow-sm);
+      display: flex;
+      flex-direction: column;
+      transition: transform .18s ease, box-shadow .18s ease;
+    }
+    .shop-card:hover {
+      transform: translateY(-2px);
+      box-shadow: var(--shadow-md);
+    }
+    /* 4:3 比例商品图区域 */
+    .shop-thumb {
+      width: 100%;
+      aspect-ratio: 4 / 3;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      overflow: hidden;
+    }
+    .shop-thumb svg { width: 52%; height: 64%; }
+    .shop-body {
+      padding: 9px 11px 11px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      flex: 1;
+      justify-content: space-between;
+    }
+    .shop-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink);
+      line-height: 1.3;
+    }
+    .shop-desc {
+      font-size: 11px;
+      color: var(--ink-muted);
+      line-height: 1.3;
+      margin-top: 2px;
+    }
+    .shop-prog-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .shop-prog-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+    .shop-prog-track {
+      height: 5px;
+      background: var(--surface-muted);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .shop-prog-fill {
+      height: 100%;
+      background: linear-gradient(90deg, #F472B6, #A855F7);
+      border-radius: 99px;
+      transition: width .3s ease;
+    }
+    .shop-prog-fill.ready {
+      background: linear-gradient(90deg, #34D399, #10B981);
+    }
+    .shop-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-top: 2px;
+    }
+    .price-tag {
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--accent-text);
+      font-variant-numeric: tabular-nums;
+      display: inline-flex;
+      align-items: center;
+      gap: 3px;
+    }
+    .btn-buy {
+      background: linear-gradient(135deg, #EC4899, #DB2777);
+      color: #FFF;
+      border: none;
+      border-radius: 99px;
+      padding: 5px 12px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-buy:disabled {
+      background: var(--surface-muted);
+      color: var(--ink-muted);
+      cursor: not-allowed;
+    }
+
+    /* ============ 我的兑换袋独立页面 ============ */
+    .bag-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-shrink: 0;
+    }
+    .seg-pill {
+      display: inline-flex;
+      background: var(--surface-muted);
+      padding: 3px;
+      border-radius: 12px;
+      gap: 3px;
+    }
+    .seg-btn {
+      border: none;
+      background: transparent;
+      padding: 6px 16px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      cursor: pointer;
+    }
+    .seg-btn.active {
+      background: var(--surface);
+      color: var(--ink);
+      box-shadow: var(--shadow-sm);
+    }
+
+    .bag-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 12px;
+    }
+    .bag-card {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      box-shadow: var(--shadow-sm);
+      border-radius: 18px;
+      padding: 12px;
+      display: flex;
+      gap: 14px;
+      align-items: stretch;
+    }
+    /* 大尺寸 1:1 正方形图片区 */
+    .bag-thumb {
+      width: 108px;
+      height: 108px;
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+    .bag-thumb svg { width: 60%; height: 60%; }
+    .bag-info {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      min-width: 0;
+    }
+    .bag-name { font-size: 15px; font-weight: 700; color: var(--ink); }
+    .bag-meta { font-size: 11px; color: var(--ink-muted); margin-top: 3px; }
+    .bag-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+    .btn-use {
+      flex: 1;
+      background: var(--emerald);
+      color: #FFF;
+      border: none;
+      border-radius: 99px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .btn-refund {
+      background: var(--rose-soft);
+      color: #E11D48;
+      border: none;
+      border-radius: 99px;
+      padding: 7px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .status-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 99px;
+      width: fit-content;
+    }
+    .status-pill.used { background: #EFF6FF; color: #2563EB; }
+    .status-pill.cancelled { background: var(--surface-muted); color: var(--ink-secondary); }
+    .status-pill.legacy { background: var(--gold-soft); color: var(--gold-text); }
+
+    /* ============ 底部 2 个 Tab 导航栏（无数量角标） ============ */
+    .bottom-nav {
+      height: 54px;
+      background: rgba(255, 255, 255, 0.94);
+      backdrop-filter: blur(12px);
+      border-top: 1px solid var(--hairline);
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      flex-shrink: 0;
+    }
+    .bottom-tab {
+      border: none;
+      background: transparent;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      cursor: pointer;
+      position: relative;
+    }
+    .bottom-tab.active { color: var(--accent-text); font-weight: 700; }
+    .bottom-tab.active .tab-pill {
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+    .tab-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 18px;
+      border-radius: 99px;
+      transition: all .15s ease;
+    }
+
+    /* ============ 绑定码登录页（上下居中） ============ */
+    .login-view {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      gap: 16px;
+    }
+    .login-hero {
+      text-align: center;
+      max-width: 460px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .login-hero h2 { font-size: 22px; font-weight: 800; letter-spacing: -0.4px; color: var(--ink); }
+    .login-hero p { font-size: 12px; color: var(--ink-secondary); line-height: 1.55; }
+    .login-card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      box-shadow: var(--shadow-md);
+      border-radius: 22px;
+      padding: 22px 24px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 14px;
+    }
+    .code-inputs { display: flex; gap: 8px; }
+    .code-input {
+      width: 46px;
+      height: 52px;
+      border-radius: 12px;
+      border: 1.5px solid #E2E8F0;
+      background: #F8FAFC;
+      font-size: 20px;
+      font-weight: 700;
+      text-align: center;
+      color: var(--ink);
+    }
+    .code-input:focus { outline: none; border-color: #312E81; background: #FFF; }
+    .btn-login {
+      width: 100%;
+      background: linear-gradient(135deg, #EC4899, #DB2777);
+      color: #FFF;
+      border: none;
+      border-radius: 99px;
+      padding: 11px 16px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    /* 错误态 */
+    .error-view {
+      flex: 1;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+    .error-card {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      box-shadow: var(--shadow-md);
+      border-radius: 22px;
+      padding: 28px 32px;
+      text-align: center;
+      max-width: 390px;
+    }
+    .error-card h3 { font-size: 17px; font-weight: 700; margin: 10px 0 6px; color: var(--ink); }
+    .error-card p { font-size: 12px; color: var(--ink-secondary); margin-bottom: 16px; line-height: 1.55; }
+
+    /* 弹窗 */
+    .modal-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(15, 23, 42, 0.42);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 30;
+      padding: 16px;
+    }
+    .modal-backdrop.show { display: flex; }
+    .modal-card {
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      box-shadow: var(--shadow-lg);
+      border-radius: 20px;
+      padding: 20px 22px;
+      width: 100%;
+      max-width: 370px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .modal-title { font-size: 16px; font-weight: 700; color: var(--ink); }
+    .modal-body { font-size: 13px; color: var(--ink-secondary); line-height: 1.5; }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+    .modal-btn-cancel {
+      background: var(--surface-muted);
+      border: none;
+      color: var(--ink-secondary);
+      border-radius: 99px;
+      padding: 8px 15px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .modal-btn-ok {
+      background: linear-gradient(135deg, #EC4899, #DB2777);
+      border: none;
+      color: #FFF;
+      border-radius: 99px;
+      padding: 8px 16px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .toast {
+      position: absolute;
+      bottom: 66px;
+      left: 50%;
+      transform: translateX(-50%) translateY(14px);
+      background: #0F172A;
+      color: #FFFFFF;
+      padding: 8px 16px;
+      border-radius: 99px;
+      font-size: 12px;
+      font-weight: 600;
+      opacity: 0;
+      pointer-events: none;
+      transition: all .2s ease;
+      z-index: 40;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+  </style>
+</head>
+<body>
+  <!-- 原型调试条 -->
+  <div class="proto-bar">
+    <div class="proto-group">
+      <span class="proto-label">视图：</span>
+      <button class="proto-btn active" onclick="setView('main', this)">主界面</button>
+      <button class="proto-btn" onclick="setView('login', this)">绑定码登录页</button>
+      <button class="proto-btn" onclick="openRecoveryModal()">会话恢复弹层</button>
+      <button class="proto-btn" onclick="openLocalModal()">.local 本地地址</button>
+    </div>
+    <div class="proto-group">
+      <span class="proto-label">边界场景：</span>
+      <button class="proto-btn active" data-scene="normal" onclick="setScene('normal', this)">正常 (128 ★)</button>
+      <button class="proto-btn" data-scene="low" onclick="setScene('low', this)">余额不足 (12 ★)</button>
+      <button class="proto-btn" data-scene="negative" onclick="setScene('negative', this)">负数欠星 (-15 ★)</button>
+      <button class="proto-btn" data-scene="occupied" onclick="setScene('occupied', this)">大心愿已占用(隐藏)</button>
+      <button class="proto-btn" data-scene="error" onclick="setScene('error', this)">加载失败态</button>
+    </div>
+  </div>
+
+  <!-- 横屏平板画框 -->
+  <div class="tablet-frame">
+    <div class="app-screen">
+      <!-- 顶部栏 -->
+      <header class="top-bar">
+        <div class="brand-left">
+          <div class="brand-mark">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="#FBBF24"><path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z"/></svg>
+          </div>
+          <div>
+            <div class="brand-title-row">
+              <span class="brand-title">星星银行</span>
+              <span class="child-pill">乐乐</span>
+              <span class="local-pill" onclick="openLocalModal()">.local · 192.168.1.20</span>
+            </div>
+          </div>
+        </div>
+        <div class="top-actions" id="topActions">
+          <button class="icon-btn" id="refreshBtn" onclick="triggerRefresh()">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+            刷新奖励
+          </button>
+          <button class="icon-btn" onclick="confirmSwitchAccount()">切换账号</button>
+        </div>
+      </header>
+
+      <!-- 1. 心愿橱窗页 -->
+      <main class="page-body" id="wishesPage">
+        <!-- 上半区：左星星资产 + 右大心愿 -->
+        <section class="hero-row">
+          <div class="wallet-card" id="walletCard">
+            <div class="wallet-top">
+              <span class="wallet-label">可用零花星</span>
+              <span class="debt-badge" id="debtBadge" style="display:none;">当前欠星 · 暂不可兑换</span>
+            </div>
+            <div class="wallet-balance" id="balanceValue">128 <span class="unit">颗 ★</span></div>
+            <div class="wallet-month">
+              <div class="month-meta">
+                <span class="month-title">本月累计星星</span>
+                <span class="month-sub">任务与家长调整</span>
+              </div>
+              <span class="month-val" id="monthValue">+165 颗</span>
+            </div>
+          </div>
+
+          <!-- 右侧：大心愿 -->
+          <div class="big-wish-card" id="bigWishCard">
+            <div class="big-wish-square" id="bigWishArt"></div>
+            <div class="big-wish-body">
+              <div class="big-wish-head">
+                <span class="big-wish-title">周末乐高乐园之旅</span>
+                <span class="tag-goal">终极目标 · 大心愿</span>
+              </div>
+              <div class="prog-row">
+                <span>当前攒星进度</span>
+                <span id="bigProgressText">128 / 200 颗</span>
+              </div>
+              <div class="prog-track">
+                <div class="prog-fill" id="bigProgressFill" style="width:64%;"></div>
+              </div>
+              <div class="big-wish-foot">
+                <span class="prog-hint" id="bigProgressHint">还差 72 颗星星即可兑换</span>
+                <button class="btn-cta" id="bigRedeemBtn" onclick="askRedeem('big')">还差 72 ★</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="big-wish-hidden" id="bigWishHidden" style="display:none;">
+            <div>
+              <strong>大心愿当前已隐藏</strong><br/>
+              本人已兑换待使用，或家庭一次性大心愿名额已被占用
+            </div>
+          </div>
+        </section>
+
+        <!-- 下半区：购物风 1:1 正方形商品网格 -->
+        <div class="section-head">
+          <span class="section-title">心愿橱窗</span>
+          <span class="section-sub">挑选喜欢的礼物，用星星直接兑换</span>
+        </div>
+        <div class="shop-grid" id="shopGrid"></div>
+      </main>
+
+      <!-- 2. 我的兑换袋独立页面 -->
+      <main class="page-body" id="bagPage" style="display:none;">
+        <div class="bag-topbar">
+          <div class="seg-pill">
+            <button class="seg-btn active" id="subTabPending" onclick="switchBagSubTab('pending')">待使用</button>
+            <button class="seg-btn" id="subTabHistory" onclick="switchBagSubTab('history')">历史记录</button>
+          </div>
+          <span class="section-sub" id="bagTip">待使用心愿支持「使用」或「取消兑换」退星</span>
+        </div>
+        <div class="bag-grid" id="bagGrid"></div>
+      </main>
+
+      <!-- 加载失败态 -->
+      <section class="error-view" id="errorView" style="display:none;">
+        <div class="error-card">
+          <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="#F43F5E" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="12"/><line x1="12" y1="16" x2="12.01" y2="16"/></svg>
+          <h3>星星银行暂时连不上啦</h3>
+          <p>网络开小差了，未展示空数据或假余额。请检查网络后重试。</p>
+          <button class="btn-cta" onclick="setScene('normal', document.querySelector('[data-scene=normal]'))">重新加载奖励</button>
+        </div>
+      </section>
+
+      <!-- 绑定码登录页（上下居中） -->
+      <section class="login-view" id="loginView" style="display:none;">
+        <div class="login-hero">
+          <div class="brand-mark" style="width:48px;height:48px;border-radius:14px;">
+            <svg width="24" height="24" viewBox="0 0 24 24" fill="#FBBF24"><path d="M12 2l2.9 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l7.1-1.01L12 2z"/></svg>
+          </div>
+          <h2>欢迎来到星星银行</h2>
+          <p>请让家长在家长端生成 6 位「任务绑定码」（与柠檬任务共用同一绑定码），绑定后即可查看零花星并兑换心愿。</p>
+        </div>
+        <div class="login-card">
+          <div style="font-size:14px;font-weight:700;color:var(--ink);">输入 6 位绑定码</div>
+          <div class="code-inputs">
+            <input class="code-input" maxlength="1" value="2" />
+            <input class="code-input" maxlength="1" value="3" />
+            <input class="code-input" maxlength="1" value="8" />
+            <input class="code-input" maxlength="1" value="9" />
+            <input class="code-input" maxlength="1" value="0" />
+            <input class="code-input" maxlength="1" value="1" />
+          </div>
+          <button class="btn-login" onclick="loginSuccess()">绑定并进入星星银行</button>
+        </div>
+      </section>
+
+      <!-- 底部 2 个 Tab 导航栏（无数量角标） -->
+      <nav class="bottom-nav" id="bottomNav">
+        <button class="bottom-tab active" id="navWishes" onclick="switchBottomTab('wishes')">
+          <span class="tab-pill">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+            心愿橱窗
+          </span>
+        </button>
+        <button class="bottom-tab" id="navBag" onclick="switchBottomTab('bag')">
+          <span class="tab-pill">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M8 8V6a4 4 0 0 1 8 0v2"/></svg>
+            我的兑换袋
+          </span>
+        </button>
+      </nav>
+
+      <!-- 通用确认弹窗 -->
+      <div class="modal-backdrop" id="confirmModal">
+        <div class="modal-card">
+          <div class="modal-title" id="modalTitle">确认操作</div>
+          <div class="modal-body" id="modalBody">内容</div>
+          <div class="modal-actions">
+            <button class="modal-btn-cancel" onclick="closeModal()">取消</button>
+            <button class="modal-btn-ok" id="modalOkBtn">确认</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="toast" id="toast"></div>
+    </div>
+  </div>
+
+  <script>
+    const ICONS = {
+      park: `<svg viewBox="0 0 64 64" fill="none"><rect width="64" height="64" rx="16" fill="none"/><path d="M12 46c8-20 16-24 24-12s12 10 16-8" stroke="#2563EB" stroke-width="4" stroke-linecap="round"/><circle cx="20" cy="24" r="6" fill="#FBBF24"/><path d="M14 48h36" stroke="#93C5FD" stroke-width="3" stroke-linecap="round"/></svg>`,
+      ice: `<svg viewBox="0 0 64 64" fill="none"><path d="M24 30h16l-8 24-8-24z" fill="#F59E0B"/><circle cx="32" cy="22" r="10" fill="#FB7185"/><circle cx="26" cy="26" r="7" fill="#FDA4AF"/><circle cx="38" cy="26" r="7" fill="#FDE047"/></svg>`,
+      tv: `<svg viewBox="0 0 64 64" fill="none"><rect x="12" y="18" width="40" height="28" rx="6" fill="#3B82F6"/><rect x="17" y="23" width="30" height="18" rx="3" fill="#DBEAFE"/><path d="M26 12l6 6 6-6" stroke="#2563EB" stroke-width="3" stroke-linecap="round"/><path d="M24 50h16" stroke="#1E40AF" stroke-width="3" stroke-linecap="round"/></svg>`,
+      book: `<svg viewBox="0 0 64 64" fill="none"><rect x="16" y="12" width="32" height="40" rx="4" fill="#10B981"/><rect x="20" y="12" width="28" height="40" rx="4" fill="#34D399"/><rect x="26" y="20" width="16" height="6" rx="2" fill="#ECFDF5"/><rect x="26" y="30" width="12" height="3" rx="1.5" fill="#A7F3D0"/></svg>`,
+      boat: `<svg viewBox="0 0 64 64" fill="none"><path d="M32 14v24l16-6-16-18z" fill="#F97316"/><path d="M14 40h36l-6 10H20l-6-10z" fill="#0EA5E9"/><path d="M10 52c6 3 12-3 18 0s12-3 18 0 8-1 8-1" stroke="#38BDF8" stroke-width="2.5" stroke-linecap="round"/></svg>`,
+      puzzle: `<svg viewBox="0 0 64 64" fill="none"><rect x="14" y="14" width="16" height="16" rx="4" fill="#8B5CF6"/><rect x="34" y="14" width="16" height="16" rx="4" fill="#A78BFA"/><rect x="14" y="34" width="16" height="16" rx="4" fill="#C4B5FD"/><rect x="34" y="34" width="16" height="16" rx="4" fill="#7C3AED"/></svg>`,
+      snack: `<svg viewBox="0 0 64 64" fill="none"><path d="M20 26h24l-4 24H24l-4-24z" fill="#EF4444"/><path d="M26 26l1 24M38 26l-1 24" stroke="#FCA5A5" stroke-width="2.5"/><circle cx="26" cy="21" r="5" fill="#FDE047"/><circle cx="33" cy="18" r="6" fill="#FEF08A"/><circle cx="39" cy="22" r="5" fill="#FACC15"/></svg>`,
+      gift: `<svg viewBox="0 0 64 64" fill="none"><rect x="16" y="26" width="32" height="24" rx="4" fill="#EC4899"/><rect x="13" y="20" width="38" height="8" rx="3" fill="#F472B6"/><path d="M32 20v30" stroke="#FCE7F3" stroke-width="4"/></svg>`
+    };
+
+    const state = {
+      view: 'main',
+      bottomTab: 'wishes',
+      bagSubTab: 'pending',
+      balance: 128,
+      monthTotal: 165,
+      bigWishOccupied: false,
+      bigWish: { id: 'big', name: '周末乐高乐园之旅', cost: 200, art: 'park', bg: '#EFF6FF' },
+      wishes: [
+        { id: 'w1', name: '冰淇淋甜筒', desc: '晚饭后选喜欢的口味', cost: 15, art: 'ice', bg: '#FFF1F2' },
+        { id: 'w2', name: '动画片 20 分钟', desc: '周末加时看一集动画', cost: 25, art: 'tv', bg: '#EFF6FF' },
+        { id: 'w3', name: '自选儿童绘本', desc: '书店挑一本喜欢的书', cost: 60, art: 'book', bg: '#ECFDF5' },
+        { id: 'w4', name: '公园划船体验', desc: '湖边划小船半小时', cost: 80, art: 'boat', bg: '#FFF7ED' },
+        { id: 'w5', name: '益智小拼图', desc: '桌面拼图盲盒一个', cost: 110, art: 'puzzle', bg: '#F5F3FF' },
+        { id: 'w6', name: '电影夜爆米花', desc: '自选家庭观影小零食', cost: 140, art: 'snack', bg: '#FEFCE8' }
+      ],
+      records: [
+        { id: 'r1', name: '冰淇淋甜筒', cost: 15, art: 'ice', bg: '#FFF1F2', status: 'pending', time: '今天 18:20' },
+        { id: 'r2', name: '公园划船体验', cost: 80, art: 'boat', bg: '#FFF7ED', status: 'pending', time: '今天 19:05' },
+        { id: 'r3', name: '动画片 20 分钟', cost: 25, art: 'tv', bg: '#EFF6FF', status: 'used', time: '昨天 20:10' },
+        { id: 'r4', name: '早期兑换记录（只读）', cost: 30, art: 'gift', bg: '#FDF2F8', status: 'legacy', time: '11-28 19:00' }
+      ]
+    };
+
+    function showToast(msg) {
+      const el = document.getElementById('toast');
+      el.textContent = msg;
+      el.classList.add('show');
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove('show'), 2200);
+    }
+
+    function setView(view, btn) {
+      state.view = view;
+      if (btn) {
+        document.querySelectorAll('.proto-bar .proto-group:first-child .proto-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+      }
+      const isMain = view === 'main';
+      document.getElementById('wishesPage').style.display = isMain && state.bottomTab === 'wishes' ? 'flex' : 'none';
+      document.getElementById('bagPage').style.display = isMain && state.bottomTab === 'bag' ? 'flex' : 'none';
+      document.getElementById('bottomNav').style.display = isMain ? 'grid' : 'none';
+      document.getElementById('loginView').style.display = view === 'login' ? 'flex' : 'none';
+      document.getElementById('errorView').style.display = view === 'error' ? 'flex' : 'none';
+      document.getElementById('topActions').style.display = view === 'login' ? 'none' : 'flex';
+    }
+
+    function switchBottomTab(tab) {
+      state.bottomTab = tab;
+      document.getElementById('navWishes').classList.toggle('active', tab === 'wishes');
+      document.getElementById('navBag').classList.toggle('active', tab === 'bag');
+      setView('main');
+      render();
+    }
+
+    function switchBagSubTab(sub) {
+      state.bagSubTab = sub;
+      document.getElementById('subTabPending').classList.toggle('active', sub === 'pending');
+      document.getElementById('subTabHistory').classList.toggle('active', sub === 'history');
+      document.getElementById('bagTip').textContent = sub === 'pending'
+        ? '待使用心愿支持「使用」或「取消兑换」退星'
+        : '已使用、已取消及旧版只读兑换记录';
+      renderBag();
+    }
+
+    function setScene(scene, btn) {
+      document.querySelectorAll('[data-scene]').forEach(b => b.classList.remove('active'));
+      if (btn) btn.classList.add('active');
+      state.bigWishOccupied = false;
+      if (scene === 'normal') { state.balance = 128; state.monthTotal = 165; }
+      else if (scene === 'low') { state.balance = 12; state.monthTotal = 45; }
+      else if (scene === 'negative') { state.balance = -15; state.monthTotal = -10; }
+      else if (scene === 'occupied') { state.balance = 210; state.monthTotal = 230; state.bigWishOccupied = true; }
+      else if (scene === 'error') { setView('error'); return; }
+      setView('main');
+      render();
+    }
+
+    function renderBag() {
+      const grid = document.getElementById('bagGrid');
+      const list = state.bagSubTab === 'pending'
+        ? state.records.filter(r => r.status === 'pending')
+        : state.records.filter(r => r.status !== 'pending');
+
+      if (!list.length) {
+        grid.innerHTML = `<div style="grid-column:1/-1;text-align:center;color:var(--ink-muted);padding:44px 0;font-size:13px;font-weight:600;">暂无${state.bagSubTab === 'pending' ? '待使用' : '历史'}兑换记录</div>`;
+        return;
+      }
+
+      grid.innerHTML = list.map(r => {
+        const isPending = r.status === 'pending';
+        const statusHtml = r.status === 'used'
+          ? '<span class="status-pill used">已使用</span>'
+          : (r.status === 'cancelled'
+            ? '<span class="status-pill cancelled">已取消（已退星）</span>'
+            : '<span class="status-pill legacy">旧版只读</span>');
+        return `
+          <div class="bag-card">
+            <div class="bag-thumb" style="background:${r.bg};">${ICONS[r.art] || ICONS.gift}</div>
+            <div class="bag-info">
+              <div>
+                <div class="bag-name">${r.name}</div>
+                <div class="bag-meta">消耗 ${r.cost} ★ · ${r.time}</div>
+              </div>
+              <div class="bag-actions">
+                ${isPending ? `
+                  <button class="btn-refund" onclick="askCancelRecord('${r.id}')">取消兑换</button>
+                  <button class="btn-use" onclick="askUseRecord('${r.id}')">使用</button>
+                ` : statusHtml}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function render() {
+      const isNeg = state.balance < 0;
+      const walletCard = document.getElementById('walletCard');
+      walletCard.classList.toggle('negative', isNeg);
+      document.getElementById('debtBadge').style.display = isNeg ? 'inline-block' : 'none';
+      document.getElementById('balanceValue').innerHTML = `${state.balance} <span class="unit">颗 ★</span>`;
+
+      const mEl = document.getElementById('monthValue');
+      mEl.textContent = `${state.monthTotal > 0 ? '+' : ''}${state.monthTotal} 颗`;
+      mEl.classList.toggle('neg', state.monthTotal < 0);
+
+      document.getElementById('bigWishCard').style.display = state.bigWishOccupied ? 'none' : 'flex';
+      document.getElementById('bigWishHidden').style.display = state.bigWishOccupied ? 'flex' : 'none';
+      document.getElementById('bigWishArt').innerHTML = ICONS[state.bigWish.art];
+
+      const cost = state.bigWish.cost;
+      const num = Math.max(0, Math.min(state.balance, cost));
+      const pct = isNeg ? 0 : Math.min(100, Math.round((num / cost) * 100));
+      document.getElementById('bigProgressText').textContent = `${num} / ${cost} 颗`;
+      document.getElementById('bigProgressFill').style.width = `${pct}%`;
+
+      const hintEl = document.getElementById('bigProgressHint');
+      const bigBtn = document.getElementById('bigRedeemBtn');
+      const diff = cost - state.balance;
+      if (isNeg) {
+        hintEl.textContent = `还差 ${diff} 颗星星（当前欠星暂不可兑换）`;
+        hintEl.className = 'prog-hint debt';
+        bigBtn.disabled = true;
+        bigBtn.textContent = '欠星不可兑';
+      } else if (diff <= 0) {
+        hintEl.textContent = '星星已攒够，可以立刻兑换啦';
+        hintEl.className = 'prog-hint ready';
+        bigBtn.disabled = false;
+        bigBtn.textContent = `立即兑换 (${cost} ★)`;
+      } else {
+        hintEl.textContent = `还差 ${diff} 颗星星`;
+        hintEl.className = 'prog-hint';
+        bigBtn.disabled = true;
+        bigBtn.textContent = `还差 ${diff} ★`;
+      }
+
+      document.getElementById('shopGrid').innerHTML = state.wishes.map(w => {
+        const canRedeem = !isNeg && state.balance >= w.cost;
+        const btnText = isNeg ? '不可兑' : (canRedeem ? '兑换' : `差 ${w.cost - state.balance} ★`);
+        const curNum = Math.max(0, Math.min(state.balance, w.cost));
+        const pct = isNeg ? 0 : Math.min(100, Math.round((curNum / w.cost) * 100));
+        return `
+          <div class="shop-card">
+            <div class="shop-thumb" style="background:${w.bg};">${ICONS[w.art]}</div>
+            <div class="shop-body">
+              <div>
+                <div class="shop-name">${w.name}</div>
+                <div class="shop-desc">${w.desc}</div>
+              </div>
+              <div class="shop-prog-wrap">
+                <div class="shop-prog-meta">
+                  <span>进度</span>
+                  <span>${curNum} / ${w.cost} 颗</span>
+                </div>
+                <div class="shop-prog-track">
+                  <div class="shop-prog-fill ${canRedeem ? 'ready' : ''}" style="width:${pct}%;"></div>
+                </div>
+              </div>
+              <div class="shop-foot">
+                <span class="price-tag">${w.cost} ★</span>
+                <button class="btn-buy" ${canRedeem ? '' : 'disabled'} onclick="askRedeem('${w.id}')">${btnText}</button>
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      renderBag();
+    }
+
+    function openModal(title, body, okText, onOk) {
+      document.getElementById('modalTitle').textContent = title;
+      document.getElementById('modalBody').textContent = body;
+      const okBtn = document.getElementById('modalOkBtn');
+      okBtn.textContent = okText;
+      okBtn.onclick = () => { closeModal(); onOk(); };
+      document.getElementById('confirmModal').classList.add('show');
+    }
+    function closeModal() { document.getElementById('confirmModal').classList.remove('show'); }
+
+    function askRedeem(id) {
+      const item = id === 'big' ? state.bigWish : state.wishes.find(w => w.id === id);
+      if (!item || state.balance < item.cost || state.balance < 0) return;
+      openModal('确认兑换', `确定花费 ${item.cost} 颗星星兑换「${item.name}」吗？`, '确认兑换', () => {
+        state.balance -= item.cost;
+        state.records.unshift({
+          id: 'r' + Date.now(),
+          name: item.name,
+          cost: item.cost,
+          art: item.art,
+          bg: item.bg,
+          status: 'pending',
+          time: '刚刚'
+        });
+        if (id === 'big') state.bigWishOccupied = true;
+        render();
+        showToast('兑换成功，已放入「我的兑换袋」');
+      });
+    }
+
+    function askUseRecord(id) {
+      const r = state.records.find(x => x.id === id);
+      if (!r) return;
+      openModal('确认标记已使用', `确认「${r.name}」已使用吗？标记后不可再取消退星。`, '确认使用', () => {
+        r.status = 'used';
+        render();
+        showToast(`已标记「${r.name}」为已使用`);
+      });
+    }
+
+    function askCancelRecord(id) {
+      const r = state.records.find(x => x.id === id);
+      if (!r) return;
+      openModal('确认取消兑换', `取消「${r.name}」后，将立即退还 ${r.cost} 颗星星到可用零花星。`, '确认退星', () => {
+        r.status = 'cancelled';
+        state.balance += r.cost;
+        render();
+        showToast(`已取消兑换，退还 ${r.cost} 颗星星`);
+      });
+    }
+
+    function confirmSwitchAccount() {
+      openModal('确认切换账号', '将退出当前孩子账号（乐乐），清除本机绑定码并返回绑定码登录页。', '确认退出', () => {
+        setView('login');
+        showToast('已退出当前账号');
+      });
+    }
+
+    function loginSuccess() {
+      setView('main');
+      render();
+      showToast('绑定成功，欢迎回来！');
+    }
+
+    function triggerRefresh() {
+      const btn = document.getElementById('refreshBtn');
+      btn.classList.add('btn-refresh-spin');
+      setTimeout(() => {
+        btn.classList.remove('btn-refresh-spin');
+        showToast('奖励与星星余额已刷新');
+      }, 600);
+    }
+
+    function openRecoveryModal() {
+      openModal('登录状态需要恢复', '检测到当前设备会话已过期。你可以尝试刷新会话，或使用本机保存的绑定码一键恢复。', '用绑定码恢复', () => {
+        showToast('已静默恢复会话并刷新快照');
+      });
+    }
+
+    function openLocalModal() {
+      openModal('.local 本地服务地址', '当前连接：http://192.168.1.20:54321（已通过 /auth/v1/health 校验）。变更地址将重启 :local_restart 进程并清除本机绑定。', '保存并重连', () => {
+        showToast('本地服务地址已校验并保持连接');
+      });
+    }
+
+    render();
+  </script>
+</body>
+</html>
