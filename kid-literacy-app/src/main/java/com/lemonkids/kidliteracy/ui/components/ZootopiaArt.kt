@@ -2,36 +2,62 @@ package com.lemonkids.kidliteracy.ui.components
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.lemonkids.kidliteracy.R
+import com.lemonkids.kidliteracy.ui.theme.Ink
 import kotlinx.coroutines.launch
 import kotlin.math.PI
 import kotlin.math.cos
@@ -405,5 +431,295 @@ internal fun ZootopiaPawWatermark(
         drawCircle(tint, radius = w * 0.095f, center = Offset(w * 0.42f, h * 0.26f))
         drawCircle(tint, radius = w * 0.095f, center = Offset(w * 0.60f, h * 0.26f))
         drawCircle(tint, radius = w * 0.095f, center = Offset(w * 0.75f, h * 0.40f))
+    }
+}
+
+/**
+ * 疯狂动物城主题流动活力能量条：蓝 → 金 → 橙平滑往复滑过轨道，替代原生系统转圈。
+ */
+@Composable
+internal fun ZootopiaEnergyProgressBar(
+    modifier: Modifier = Modifier
+) {
+    val transition = rememberInfiniteTransition(label = "zootopia-energy-bar")
+    val progress by transition.animateFloat(
+        initialValue = -0.44f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1550, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "energy-slide"
+    )
+    Canvas(
+        modifier = modifier
+            .height(9.dp)
+            .clip(CircleShape)
+    ) {
+        val trackRadius = size.height / 2f
+        drawRoundRect(
+            color = Color(0x282E9DFF),
+            cornerRadius = CornerRadius(trackRadius, trackRadius)
+        )
+        drawRoundRect(
+            color = Color(0x382E9DFF),
+            cornerRadius = CornerRadius(trackRadius, trackRadius),
+            style = Stroke(width = 1.dp.toPx())
+        )
+        val barWidth = size.width * 0.44f
+        val left = size.width * progress
+        drawRoundRect(
+            brush = Brush.horizontalGradient(
+                colors = listOf(Color(0xFF2E9DFF), Color(0xFFFFD447), Color(0xFFFF8A1F)),
+                startX = left,
+                endX = left + barWidth
+            ),
+            topLeft = Offset(left, 0f),
+            size = Size(barWidth, size.height),
+            cornerRadius = CornerRadius(trackRadius, trackRadius)
+        )
+    }
+}
+
+@Composable
+private fun ZootopiaDuoFloatingAvatar(
+    stageSize: Dp,
+    imageHeight: Dp
+) {
+    val transition = rememberInfiniteTransition(label = "zootopia-loading-duo")
+    val floatY by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = -7f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "duo-float-y"
+    )
+    val haloScale by transition.animateFloat(
+        initialValue = 0.95f,
+        targetValue = 1.06f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2300, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "halo-pulse"
+    )
+    val ringAngle by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 14000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ring-spin"
+    )
+
+    Box(
+        modifier = Modifier.size(stageSize),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(stageSize)) {
+            val haloRadius = (size.minDimension * 0.46f) * haloScale
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0x84FFE08A),
+                        Color(0x2E2E9DFF),
+                        Color.Transparent
+                    ),
+                    center = center,
+                    radius = haloRadius
+                ),
+                radius = haloRadius,
+                center = center
+            )
+            rotate(degrees = ringAngle, pivot = center) {
+                drawCircle(
+                    color = Color(0x522E9DFF),
+                    radius = size.minDimension * 0.42f,
+                    style = Stroke(
+                        width = 2.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                    )
+                )
+            }
+        }
+        Image(
+            painter = painterResource(R.drawable.zootopia_duo_cutout),
+            contentDescription = null,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier
+                .height(imageHeight)
+                .graphicsLayer { translationY = floatY.dp.toPx() }
+        )
+    }
+}
+
+@Composable
+private fun ZpdStatusTag(text: String, scale: Float) {
+    Surface(
+        shape = CircleShape,
+        color = Color(0xFFFFE58A),
+        border = BorderStroke(1.2.dp, Color(0xFFEEB626)),
+        shadowElevation = 0.dp
+    ) {
+        Text(
+            text = text,
+            color = Color(0xFF15408C),
+            fontSize = (12.sp * scale),
+            fontWeight = FontWeight.ExtraBold,
+            modifier = Modifier.padding(horizontal = 12.dp * scale, vertical = 4.dp * scale)
+        )
+    }
+}
+
+/**
+ * 全屏遮罩与启动准备页使用的疯狂动物城居中加载卡（半透明 Surface 显式关闭硬件阴影避免脏边）。
+ */
+@Composable
+internal fun ZootopiaLoadingCard(
+    badgeText: String = "★ ZPD 汉字特快派送中",
+    title: String = "朱迪和尼克正在送来新汉字…",
+    subtitle: String = "小警官请稍等，马上就能出发认字啦 ✨",
+    modifier: Modifier = Modifier
+) {
+    val scale = LocalGardenLayoutScale.current
+    Surface(
+        modifier = modifier
+            .widthIn(max = 440.dp * scale)
+            .fillMaxWidth(0.90f),
+        shape = RoundedCornerShape(28.dp),
+        color = Color(0xEBFFFEF8),
+        border = BorderStroke(2.5.dp, Color(0xFFFFE08A)),
+        shadowElevation = 0.dp
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            ZootopiaPawWatermark(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(top = 6.dp, end = 6.dp)
+                    .size(88.dp * scale),
+                tint = Color(0xFF1E7BF2).copy(alpha = 0.08f)
+            )
+            ZootopiaPawWatermark(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(bottom = 6.dp, start = 6.dp)
+                    .size(76.dp * scale)
+                    .graphicsLayer { rotationZ = -22f },
+                tint = Color(0xFFFFB81C).copy(alpha = 0.08f)
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 26.dp * scale, vertical = 22.dp * scale),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                ZpdStatusTag(badgeText, scale)
+                Spacer(Modifier.height(10.dp * scale))
+                ZootopiaDuoFloatingAvatar(
+                    stageSize = 128.dp * scale,
+                    imageHeight = 116.dp * scale
+                )
+                Spacer(Modifier.height(8.dp * scale))
+                Text(
+                    text = title,
+                    color = Ink,
+                    fontSize = 21.sp * scale,
+                    fontWeight = FontWeight.ExtraBold,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(4.dp * scale))
+                Text(
+                    text = subtitle,
+                    color = Color(0xFF4A638A),
+                    fontSize = 13.5.sp * scale,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center
+                )
+                Spacer(Modifier.height(16.dp * scale))
+                ZootopiaEnergyProgressBar(
+                    modifier = Modifier.width(236.dp * scale)
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 子页列表/网格内嵌加载卡：宽屏横向布局，窄窗自动切为竖向居中布局。
+ */
+@Composable
+internal fun ZootopiaInlineLoadingCard(
+    badgeText: String = "★ ZPD 档案读取中",
+    title: String = "朱迪和尼克正在送来新汉字…",
+    subtitle: String = "正在同步最新汉字列表，请稍等一下哦",
+    modifier: Modifier = Modifier
+) {
+    val scale = LocalGardenLayoutScale.current
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(vertical = 24.dp * scale),
+        contentAlignment = Alignment.Center
+    ) {
+        val compact = maxWidth < 440.dp
+        Surface(
+            modifier = Modifier
+                .widthIn(max = 500.dp * scale)
+                .fillMaxWidth(if (compact) 0.94f else 0.88f),
+            shape = RoundedCornerShape(24.dp),
+            color = Color(0xC8FFFFFF),
+            border = BorderStroke(2.dp, Color.White.copy(alpha = 0.94f)),
+            shadowElevation = 0.dp
+        ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                ZootopiaPawWatermark(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 6.dp, end = 8.dp)
+                        .size(72.dp * scale),
+                    tint = Color(0xFF1E7BF2).copy(alpha = 0.07f)
+                )
+                if (compact) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp * scale, vertical = 20.dp * scale),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        ZpdStatusTag(badgeText, scale)
+                        Spacer(Modifier.height(8.dp * scale))
+                        ZootopiaDuoFloatingAvatar(stageSize = 104.dp * scale, imageHeight = 94.dp * scale)
+                        Spacer(Modifier.height(8.dp * scale))
+                        Text(title, color = Ink, fontSize = 18.sp * scale, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(4.dp * scale))
+                        Text(subtitle, color = Color(0xFF4A638A), fontSize = 13.sp * scale, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                        Spacer(Modifier.height(12.dp * scale))
+                        ZootopiaEnergyProgressBar(modifier = Modifier.width(200.dp * scale))
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 22.dp * scale, vertical = 18.dp * scale),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(18.dp * scale)
+                    ) {
+                        ZootopiaDuoFloatingAvatar(stageSize = 104.dp * scale, imageHeight = 94.dp * scale)
+                        Column(modifier = Modifier.weight(1f)) {
+                            ZpdStatusTag(badgeText, scale)
+                            Spacer(Modifier.height(6.dp * scale))
+                            Text(title, color = Ink, fontSize = 19.sp * scale, fontWeight = FontWeight.ExtraBold)
+                            Spacer(Modifier.height(4.dp * scale))
+                            Text(subtitle, color = Color(0xFF4A638A), fontSize = 13.sp * scale, fontWeight = FontWeight.SemiBold)
+                            Spacer(Modifier.height(12.dp * scale))
+                            ZootopiaEnergyProgressBar(modifier = Modifier.fillMaxWidth(0.92f))
+                        }
+                    }
+                }
+            }
+        }
     }
 }

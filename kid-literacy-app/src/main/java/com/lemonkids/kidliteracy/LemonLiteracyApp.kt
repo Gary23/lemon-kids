@@ -410,16 +410,23 @@ private fun SessionRecoveryDialog(
 
 @Composable
 private fun BindingLoadingScreen() {
-    Box(
-        modifier = Modifier.fillMaxSize().background(Background),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+    GardenPageScaffold {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0x520E2A58), Color(0x70081A38))
+                    )
+                )
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
         ) {
-            CircularProgressIndicator(color = Sky)
-            Text("正在准备认字小麦田…", color = Ink, fontWeight = FontWeight.Bold)
+            ZootopiaLoadingCard(
+                badgeText = "★ ZPD 执勤准备中",
+                title = "朱迪和尼克正在准备动物城…",
+                subtitle = "小警官请稍等，马上开启认字之旅 ✨"
+            )
         }
     }
 }
@@ -1864,10 +1871,18 @@ internal fun HomePageHeader(childName: String, isLoading: Boolean, onRefresh: ()
 @Composable
 private fun RequestLoadingOverlay() {
     Box(
-        modifier = Modifier.fillMaxSize().background(Background.copy(alpha = .94f)).clickable {},
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0x5A0E2A58), Color(0x78081A38))
+                )
+            )
+            .clickable {}
+            .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
-        GardenPanel(Modifier.padding(24.dp)) { LoadingContent() }
+        ZootopiaLoadingCard()
     }
 }
 
@@ -1990,11 +2005,7 @@ private fun StatusPill(label: String, color: Color, background: Color) {
 
 @Composable
 private fun LoadingContent() {
-    Column(Modifier.fillMaxWidth().padding(vertical = 36.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("🌾", fontSize = 48.sp)
-        Text("小麦车正在送来新的汉字…", style = MaterialTheme.typography.titleMedium, color = Ink)
-        CircularProgressIndicator(color = Sky)
-    }
+    ZootopiaInlineLoadingCard()
 }
 
 @Composable
