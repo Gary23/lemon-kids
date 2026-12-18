@@ -14,8 +14,18 @@ class RewardDisplayTest {
     private fun reward(
         id: String,
         featured: Boolean = false,
-        repeatable: Boolean = true
-    ) = Reward(id = id, title = id, cost = 10, repeatable = repeatable, isFeatured = featured)
+        repeatable: Boolean = true,
+        productUrl: String? = null,
+        sourcePlatform: String? = null
+    ) = Reward(
+        id = id,
+        title = id,
+        cost = 10,
+        repeatable = repeatable,
+        isFeatured = featured,
+        productUrl = productUrl,
+        sourcePlatform = sourcePlatform
+    )
 
     private fun redemption(
         rewardId: String,
@@ -158,5 +168,41 @@ class RewardDisplayTest {
         val snapshot = snapshot(listOf(reward), unavailableOneTimeIds = setOf("small"))
 
         assertTrue(snapshot.isVisibleForRedemption(reward))
+    }
+
+    @Test fun manualRewardsComeBeforeLinkRewardsWhilePreservingRelativeOrder() {
+        val display = snapshot(
+            listOf(
+                reward("link-new", productUrl = "https://v.douyin.com/new", sourcePlatform = "douyin"),
+                reward("manual-new"),
+                reward("link-old", productUrl = "https://item.taobao.com/item.htm?id=1", sourcePlatform = "taobao"),
+                reward("manual-blank", productUrl = "   "),
+                reward("manual-old")
+            )
+        ).rewardDisplay()
+
+        assertEquals(
+            listOf("manual-new", "manual-blank", "manual-old", "link-new", "link-old"),
+            display.smallWishes.map { it.id }
+        )
+    }
+
+    @Test fun featuredLinkRewardStaysInBigWishAndHidesWithoutLeakingToSmallWishes() {
+        val linkBig = reward(
+            "big-link",
+            featured = true,
+            productUrl = "https://mobile.yangkeduo.com/goods.html?goods_id=1",
+            sourcePlatform = "pinduoduo"
+        )
+        val initial = snapshot(listOf(linkBig, reward("manual-1"))).rewardDisplay()
+        assertEquals("big-link", initial.featured?.id)
+        assertEquals(listOf("manual-1"), initial.smallWishes.map { it.id })
+
+        val claimed = snapshot(
+            listOf(linkBig, reward("manual-1")),
+            redemptions = listOf(redemption("big-link", RewardRedemptionStatus.HELD))
+        ).rewardDisplay()
+        assertNull(claimed.featured)
+        assertEquals(listOf("manual-1"), claimed.smallWishes.map { it.id })
     }
 }
