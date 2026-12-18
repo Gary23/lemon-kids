@@ -170,9 +170,25 @@ class SupabaseRewardRepository @Inject constructor(
         path
     }
 
-    override suspend fun deleteRewardImage(familyId: String, imagePath: String): Result<Unit> = runCatching {
-        validateImagePath(familyId, imagePath)
-        storage.from(IMAGE_BUCKET).delete(listOf(imagePath))
+    private suspend fun canDeleteRewardImage(imagePath: String): Boolean =
+        postgrest.rpc(
+            function = "can_delete_reward_image",
+            parameters = buildJsonObject { put("p_path", imagePath) }
+        ).decodeAs()
+
+    override suspend fun deleteRewardImage(familyId: String, imagePath: String): Result<Unit> {
+        return try {
+            validateImagePath(familyId, imagePath)
+            if (!canDeleteRewardImage(imagePath)) {
+                return Result.success(Unit)
+            }
+            storage.from(IMAGE_BUCKET).delete(listOf(imagePath))
+            Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
     }
 
     override suspend fun createRewardImageUrl(familyId: String, imagePath: String): Result<String> = runCatching {

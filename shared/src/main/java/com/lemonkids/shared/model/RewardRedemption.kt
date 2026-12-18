@@ -15,7 +15,8 @@ data class RewardRedemption(
     val status: RewardRedemptionStatus,
     @SerialName("redeemed_at") val redeemedAt: String,
     @SerialName("used_at") val usedAt: String? = null,
-    @SerialName("cancelled_at") val cancelledAt: String? = null
+    @SerialName("cancelled_at") val cancelledAt: String? = null,
+    @SerialName("image_path_snapshot") val imagePath: String? = null
 )
 
 @Serializable

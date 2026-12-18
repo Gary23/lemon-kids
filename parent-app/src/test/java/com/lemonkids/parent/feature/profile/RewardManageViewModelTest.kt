@@ -253,4 +253,27 @@ class RewardManageViewModelTest {
         assertFalse(vm.uiState.value.isBusy)
         assertEquals(listOf("r2"), vm.uiState.value.rewards.map { it.id })
     }
+
+    @Test
+    fun deleteSkipsStorageCleanupWhenServerRetainsRedeemedImage() = runTest {
+        val imagePath = "family-1/33333333-3333-3333-3333-333333333333.jpg"
+        val r1 = reward("r1", imagePath = imagePath)
+        val prefs = InMemorySharedPreferences()
+        val repo = FakeRewardRepository(listOf(r1)).apply {
+            deleteRewardHandler = { rewardId, _ ->
+                storedRewards.removeAll { it.id == rewardId }
+                Result.success(null)
+            }
+        }
+        val vm = RewardManageViewModel(repo, auth(), fakeContext(prefs)).also { views += it }
+        advanceUntilIdle()
+
+        vm.delete(r1)
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.rewards.isEmpty())
+        assertTrue(repo.deletedImageCalls.isEmpty())
+        assertTrue(prefs.getStringSet("paths", mutableSetOf()).orEmpty().isEmpty())
+        assertNull(vm.uiState.value.errorMessage)
+    }
 }
