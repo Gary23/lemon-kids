@@ -12,6 +12,7 @@ import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.gotrue.Auth
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -49,10 +50,6 @@ data class ReadingTarget(
     val literacyCharacterId: String,
     val targetType: String,
     val displayText: String,
-    /** 当前点读对象自己的预生成音频；为空时后续播放器会回退系统 TTS。 */
-    val audioUrl: String = "",
-    /** 与 URL 一起作为缓存失效键，避免升级后播放旧音频。 */
-    val audioVersion: String? = null,
     /** 当前字、词或句在该认字任务中的固定顺序，仅用于本地练习次数隔离。 */
     val itemOrder: Int = 0,
     val sentenceText: String? = null,
@@ -65,6 +62,11 @@ data class ReadingTarget(
      * null 表示使用默认规则，避免影响待认识字和其他已有调用方。
      */
     val characterRequiredReadings: Int? = null
+)
+
+data class SynthesizedPointReadingAudio(
+    val cacheKey: String,
+    val mp3Bytes: ByteArray
 )
 
 /** 一份凭证可在有效期内用于多个字、词、句的腾讯实时评测。 */
@@ -173,6 +175,9 @@ class ReadingEvaluationViewModel @Inject constructor(
     private var evaluationCacheScope: EvaluationCacheScope? = null
     private val preparedEvaluations = mutableMapOf<String, PreparedEvaluation>()
     private val pendingPreparedEvaluations = mutableMapOf<String, CompletableDeferred<Result<PreparedEvaluation>>>()
+    private val pointReadMutex = Mutex()
+    private val pendingPointReadAudio = mutableMapOf<String, CompletableDeferred<Result<SynthesizedPointReadingAudio>>>()
+    private var pointReadPrefetchJob: Job? = null
 
     /**
      * 评测准备参数仅在当天、当前孩子、当前首页数据批次内存活。
@@ -355,6 +360,87 @@ class ReadingEvaluationViewModel @Inject constructor(
             character = help.requiredString("character"),
             contextText = help.requiredString("contextText")
         )
+    }
+
+    /**
+     * 按需调用百炼 Qwen-Audio-TTS 实时合成单字/词语/句子 MP3；
+     * 同一内容正在预缓存或点读时合并在途请求，避免重复扣费。
+     */
+    suspend fun synthesizePointReadingAudio(
+        target: ReadingTarget,
+        spokenText: String
+    ): Result<SynthesizedPointReadingAudio> {
+        val normalizedText = spokenText.trim()
+        val dedupKey = "${target.targetType}|$normalizedText"
+        var isOwner = false
+        val deferred = pointReadMutex.withLock {
+            pendingPointReadAudio[dedupKey]?.let { return@withLock it }
+            CompletableDeferred<Result<SynthesizedPointReadingAudio>>().also {
+                pendingPointReadAudio[dedupKey] = it
+                isOwner = true
+            }
+        }
+        if (!isOwner) return deferred.await()
+
+        val result = runCatching {
+            val body = buildJsonObject {
+                put("action", "synthesize_literacy_audio")
+                put("literacyCharacterId", target.literacyCharacterId)
+                put("contentSource", target.contentSource.wireValue)
+                put("targetType", target.targetType)
+                target.wordText?.let { put("wordText", it) }
+                target.sentenceText?.let { put("sentenceText", it) }
+                if (target.targetType == "word" && normalizedText.isNotEmpty() && normalizedText != target.displayText) {
+                    put("clickedText", normalizedText)
+                }
+            }.toString()
+            val response = request(
+                body = body,
+                readTimeoutMillis = POINT_READ_TTS_TIMEOUT_MILLIS,
+                connectTimeoutMillis = 5_000
+            )
+            val cacheKey = response.requiredString("cacheKey")
+            val audioBase64 = response.requiredString("audioBase64")
+            val mp3Bytes = Base64.decode(audioBase64, Base64.DEFAULT)
+            check(LiteracyAudioCache.isValidMp3(mp3Bytes)) { "服务端返回无效的 MP3 数据" }
+            SynthesizedPointReadingAudio(cacheKey = cacheKey, mp3Bytes = mp3Bytes)
+        }
+        pointReadMutex.withLock {
+            pendingPointReadAudio.remove(dedupKey)
+        }
+        deferred.complete(result)
+        return result
+    }
+
+    /** 进入首页/刷新列表后低并发静默预缓存当天字词句，保障首次长按接近零延迟。 */
+    fun prefetchPointReadingAudio(targets: List<ReadingTarget>, cache: LiteracyAudioCache) {
+        pointReadPrefetchJob?.cancel()
+        val pending = targets
+            .distinctBy { "${it.targetType}|${it.displayText.trim()}" }
+            .filter { cache.cachedFileForTarget(it.targetType, it.displayText) == null }
+        if (pending.isEmpty()) return
+
+        pointReadPrefetchJob = viewModelScope.launch {
+            val semaphore = Semaphore(3)
+            coroutineScope {
+                pending.map { target ->
+                    async {
+                        semaphore.withPermit {
+                            if (cache.cachedFileForTarget(target.targetType, target.displayText) != null) {
+                                return@withPermit
+                            }
+                            synthesizePointReadingAudio(target, target.displayText)
+                                .onSuccess { synthesized ->
+                                    runCatching { cache.put(synthesized.cacheKey, synthesized.mp3Bytes) }
+                                }
+                                .onFailure { error ->
+                                    Log.d("LiteracyAudio", "静默预缓存跳过 ${target.displayText}: ${error.message}")
+                                }
+                        }
+                    }
+                }.awaitAll()
+            }
+        }
     }
 
     /** 诊断旁路发送摘要与受限的腾讯原始评测 JSON；调用者不等待其结果来决定星级。 */
@@ -661,6 +747,7 @@ class ReadingEvaluationViewModel @Inject constructor(
         const val FUNCTION_URL = "https://1255826305-i7udpf1i9o.ap-beijing.tencentscf.com"
         const val CREDENTIAL_REFRESH_WINDOW_SECONDS = 5 * 60L
         const val DEFAULT_READ_TIMEOUT_MILLIS = 15_000
+        const val POINT_READ_TTS_TIMEOUT_MILLIS = 8_000
         const val WORD_AUDIO_EVAL_TIMEOUT_MILLIS = 4_000
         const val SENTENCE_AUDIO_EVAL_TIMEOUT_MILLIS = 6_000
         // SCF 的执行上限为 90 秒；额外保留 10 秒给网络传输和响应回传。

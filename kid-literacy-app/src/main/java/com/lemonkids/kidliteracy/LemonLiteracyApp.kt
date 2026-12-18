@@ -617,11 +617,35 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
     }
 
     fun playPointReading(target: ReadingTarget, fallbackText: String) {
-        // 每次点读都会先停掉系统 TTS；MP3 失败时播放器才会单次回调重新启用 TTS。
+        // 每次点读都会先停掉系统 TTS 与上一条在途合成请求，防止快速连按串音。
         pendingSpeech = null
         tts.stop()
-        literacyAudioPlayer.play(target.audioUrl, target.audioVersion) {
-            speakWithContext(fallbackText)
+        val spokenText = if (target.targetType == "word") fallbackText else target.displayText
+        val token = literacyAudioPlayer.beginRequest()
+        val cachedFile = literacyAudioPlayer.cachedFile(target.targetType, spokenText)
+        if (cachedFile != null) {
+            literacyAudioPlayer.playFile(cachedFile, expectedToken = token, label = spokenText) {
+                if (literacyAudioPlayer.isCurrentToken(token)) speakWithContext(fallbackText)
+            }
+            return
+        }
+        scope.launch {
+            val synthesized = kotlinx.coroutines.withTimeoutOrNull(6_500L) {
+                readingEvaluationViewModel.synthesizePointReadingAudio(target, spokenText)
+            }?.getOrNull()
+            if (!literacyAudioPlayer.isCurrentToken(token)) return@launch
+            if (synthesized != null) {
+                literacyAudioPlayer.saveAndPlay(
+                    cacheKey = synthesized.cacheKey,
+                    mp3Bytes = synthesized.mp3Bytes,
+                    expectedToken = token,
+                    label = spokenText
+                ) {
+                    if (literacyAudioPlayer.isCurrentToken(token)) speakWithContext(fallbackText)
+                }
+            } else {
+                speakWithContext(fallbackText)
+            }
         }
     }
 
@@ -656,6 +680,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
             readingEvaluationViewModel.beginPageCredentials()
 
             val targets = homeState.groups.flatMap(LiteracyCharacterGroup::practiceTargetsForSync)
+            readingEvaluationViewModel.prefetchPointReadingAudio(targets, literacyAudioPlayer.cache)
             val syncedSuccessfully = if (homeState.remotePracticeProgressSynced) {
                 true
             } else {
@@ -2132,18 +2157,18 @@ private fun ChildLiteracyCharacter.toLiteracyCard(
     word = character,
     contentSource = ReadingContentSource.TASK,
     character = learningContent(
-        ReadingTarget(id, "character", character, audioUrl = characterAudioUrl, audioVersion = characterAudioVersion),
+        ReadingTarget(id, "character", character),
         practiceProgress,
         completed
     ),
     terms = words.mapIndexedNotNull { index, example ->
         example.text.takeIf { it.isNotBlank() }?.let { text ->
-            learningContent(ReadingTarget(id, "word", text, audioUrl = example.audioUrl, audioVersion = example.audioVersion, itemOrder = index, wordText = text), practiceProgress, completed)
+            learningContent(ReadingTarget(id, "word", text, itemOrder = index, wordText = text), practiceProgress, completed)
         }
     },
     sentences = sentences.mapIndexedNotNull { index, example ->
         example.text.takeIf { it.isNotBlank() }?.let { text ->
-            learningContent(ReadingTarget(id, "sentence", text, audioUrl = example.audioUrl, audioVersion = example.audioVersion, itemOrder = index, sentenceText = text), practiceProgress, completed)
+            learningContent(ReadingTarget(id, "sentence", text, itemOrder = index, sentenceText = text), practiceProgress, completed)
         }
     }
 )
@@ -2160,8 +2185,6 @@ private fun RecognizedCharacter.toLiteracyCard(
             id,
             "character",
             character,
-            audioUrl = characterAudioUrl,
-            audioVersion = characterAudioVersion,
             contentSource = ReadingContentSource.RECOGNIZED,
             characterRequiredReadings = characterRequiredReadings
         ),
@@ -2171,7 +2194,7 @@ private fun RecognizedCharacter.toLiteracyCard(
     terms = words.mapIndexedNotNull { index, example ->
         example.text.takeIf { it.isNotBlank() }?.let { text ->
             learningContent(
-                ReadingTarget(id, "word", text, audioUrl = example.audioUrl, audioVersion = example.audioVersion, itemOrder = index, wordText = text, contentSource = ReadingContentSource.RECOGNIZED),
+                ReadingTarget(id, "word", text, itemOrder = index, wordText = text, contentSource = ReadingContentSource.RECOGNIZED),
                 practiceProgress,
                 completed = false
             )
@@ -2273,15 +2296,11 @@ private fun LearningSection(
     modifier: Modifier = Modifier.fillMaxWidth(),
     onRecord: () -> Unit
 ) {
-    val hasAudio = learningContent.target.audioUrl.isNotBlank()
-    // 无在线音频的项目仍可进入练习并回退系统 TTS，但用暖色弱化样式与可直接点读的项目区分。
     val accent = when {
-        !hasAudio -> Color(0xFFB29A6D)
         learningContent.learned -> Leaf
         else -> Sky
     }
     val bg = when {
-        !hasAudio -> Color(0xFFF7F1E5)
         learningContent.learned -> LeafLight.copy(alpha = .5f)
         else -> SkyLight.copy(alpha = .52f)
     }

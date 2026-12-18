@@ -196,13 +196,8 @@ class LiteracyHomeViewModel @Inject constructor(
                         existingKnownSnapshot?.hasAnyCompletedRecognizedCharacter(progressBeforeDecision) == true
 
                     val knownGroups = if (existingKnownSnapshot != null && hasCompletedInSnapshot) {
-                        // 任意已认识分组已有读完的字：锁定当天既有分组不变，不按日期重分组，
-                        // 仅就地同步服务端最新音频 URL/版本元数据。
-                        val refreshed = existingKnownSnapshot.refreshKnownAudioFrom(recognized.getOrNull())
-                        if (refreshed != existingKnownSnapshot) {
-                            dailyRecognizedGroupSnapshotStore.replaceToday(childId, refreshed)
-                        }
-                        refreshed
+                        // 任意已认识分组已有读完的字：锁定当天既有分组不变，不按日期重分组。
+                        existingKnownSnapshot
                     } else if (recognized.isSuccess) {
                         val recalculated = recognized.getOrNull().orEmpty().toKnownGroups(effectiveGroupSize)
                         if (recalculated.isNotEmpty()) {
@@ -448,15 +443,15 @@ internal fun DailyLiteracyTaskSnapshot.toLearningGroup(): List<LiteracyCharacter
 
 /** 返回待认识单字需要参与进度同步和读完判定的练习目标（字、词、句）。 */
 internal fun ChildLiteracyCharacter.pendingPracticeTargets(): List<ReadingTarget> = buildList {
-    add(ReadingTarget(id, "character", character, audioUrl = characterAudioUrl, audioVersion = characterAudioVersion))
+    add(ReadingTarget(id, "character", character))
     words.forEachIndexed { index, example ->
         example.text.takeIf { it.isNotBlank() }?.let { text ->
-            add(ReadingTarget(id, "word", text, audioUrl = example.audioUrl, audioVersion = example.audioVersion, itemOrder = index, wordText = text))
+            add(ReadingTarget(id, "word", text, itemOrder = index, wordText = text))
         }
     }
     sentences.forEachIndexed { index, example ->
         example.text.takeIf { it.isNotBlank() }?.let { text ->
-            add(ReadingTarget(id, "sentence", text, audioUrl = example.audioUrl, audioVersion = example.audioVersion, itemOrder = index, sentenceText = text))
+            add(ReadingTarget(id, "sentence", text, itemOrder = index, sentenceText = text))
         }
     }
 }
@@ -468,8 +463,6 @@ internal fun RecognizedCharacter.recognizedPracticeTargets(characterRequiredRead
             literacyCharacterId = id,
             targetType = "character",
             displayText = character,
-            audioUrl = characterAudioUrl,
-            audioVersion = characterAudioVersion,
             contentSource = ReadingContentSource.RECOGNIZED,
             characterRequiredReadings = characterRequiredReadings
         )
@@ -481,8 +474,6 @@ internal fun RecognizedCharacter.recognizedPracticeTargets(characterRequiredRead
                     literacyCharacterId = id,
                     targetType = "word",
                     displayText = text,
-                    audioUrl = example.audioUrl,
-                    audioVersion = example.audioVersion,
                     itemOrder = index,
                     wordText = text,
                     contentSource = ReadingContentSource.RECOGNIZED
@@ -516,35 +507,4 @@ internal fun List<LiteracyCharacterGroup>.hasAnyCompletedRecognizedCharacter(
 internal fun LiteracyCharacterGroup.practiceTargetsForSync(): List<ReadingTarget> = buildList {
     learningCharacters.forEach { addAll(it.pendingPracticeTargets()) }
     recognizedCharacters.forEach { addAll(it.recognizedPracticeTargets(recognizedCharacterRequiredReadings)) }
-}
-
-/** 锁定分组保持组结构、日期与门槛不变，仅按 id 同步最新音频元数据。 */
-private fun List<LiteracyCharacterGroup>.refreshKnownAudioFrom(
-    latestRecognized: List<RecognizedCharacter>?
-): List<LiteracyCharacterGroup> {
-    if (latestRecognized.isNullOrEmpty()) return this
-    val latestById = latestRecognized.associateBy { it.id }
-    return map { group ->
-        if (!group.isKnown) return@map group
-        val updatedCharacters = group.recognizedCharacters.map { cached ->
-            val latest = latestById[cached.id] ?: return@map cached
-            cached.copy(
-                characterAudioUrl = latest.characterAudioUrl,
-                characterAudioVersion = latest.characterAudioVersion,
-                characterAudioHash = latest.characterAudioHash,
-                words = cached.words.mapIndexed { index, cachedWord ->
-                    latest.words.getOrNull(index)
-                        ?.takeIf { it.text == cachedWord.text }
-                        ?.let {
-                            cachedWord.copy(
-                                audioUrl = it.audioUrl,
-                                audioVersion = it.audioVersion,
-                                audioHash = it.audioHash
-                            )
-                        } ?: cachedWord
-                }
-            )
-        }
-        group.copy(recognizedCharacters = updatedCharacters)
-    }
 }

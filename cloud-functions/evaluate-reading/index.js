@@ -7,6 +7,7 @@
  * - issue_credentials：验证 Supabase JWT 后签发短期腾讯临时凭证。凭证在认字页内
  *   复用，参考文本仍由客户端从已授权读取的教学内容中按当前字、词、句单独传给腾讯。
  * - issue_session：旧版客户端兼容接口；同时校验指定教学内容并签发短期凭证。
+ * - synthesize_literacy_audio：按当前孩子已授权教学内容调用百炼 Qwen-Audio-TTS 实时合成 MP3，不落库。
  * - record_failed_reading_diagnostic：鉴权并核对教学目标后，输出失败评测诊断日志。
  * - list_failed_reading_diagnostics：核对家长家庭关系后，从 CLS 查询最近诊断日志。
  * - record_help_request：按被长按的字是否属于对应字库，记录孩子请求朗读的动作。
@@ -14,18 +15,16 @@
  * - record_parent_pass / undo_parent_pass：记录家长手动通过前的星级并同步补满；撤销时按快照精确恢复。
  * - delete_parent_pass / clear_parent_pass_records：删除当前孩子自己的家长通过审计记录。
  * - complete_literacy_character：本地完成字、词、句练习后，按主字是否点读转入已认识字表或字库。
- * - archive_recognized_character：将一条已认识字存入字库，并移除其复习卡。
+ * - archive_recognized_character：将一条已认识字存入字库，并移除其复习卡与音素资产。
  * - preview_literacy_tasks：基于字库和输入汉字生成可编辑的词、句预览。
  * - check_helped_character：确认帮助记录的目标字是否已在当前孩子的已认识列表。
- * - save_literacy_tasks：校验家长确认后的预览内容、创建待认识任务，并异步投递音频生成。
+ * - save_literacy_tasks：校验家长确认后的预览内容并创建待认识任务。
  * - save_recognized_literacy_tasks：先创建任务，再在同一数据库事务内转入已认识字。
  *
  * 所有朗读文字均以 Supabase 数据为准；绝不信任客户端上传的内容。
  */
 const tencentcloud = require('tencentcloud-sdk-nodejs-sts');
 const StsClient = tencentcloud.sts.v20180813.Client;
-const scf = require('tencentcloud-sdk-nodejs-scf');
-const ScfClient = scf.scf.v20180416.Client;
 const { pinyin } = require('pinyin-pro');
 const crypto = require('crypto');
 const ClsClient = require('tencentcloud-sdk-nodejs-cls').cls.v20201016.Client;
@@ -39,6 +38,10 @@ const {
   resolveAudioLlmConfig,
   callAudioLlmBlind
 } = require('./audio-llm-client');
+const {
+  resolveLiteracyTtsConfig,
+  synthesizeLiteracySpeech
+} = require('./tts-client');
 
 const SUPABASE_URL = requiredEnv('SUPABASE_URL').replace(/\/$/, '');
 const SUPABASE_SERVICE_ROLE_KEY = requiredEnv('SUPABASE_SERVICE_ROLE_KEY');
@@ -66,13 +69,9 @@ const DEEPSEEK_GENERATION_BUDGET_MILLIS = 65_000;
 // Supabase 调用同样必须主动超时。否则鉴权或字库读取连接卡住时，函数仍会被
 // SCF 在 90 秒后强制终止，并在客户端表现为没有业务语义的 433。
 const SUPABASE_REQUEST_TIMEOUT_MILLIS = 15_000;
-const AUDIO_BUCKET = 'literacy-audio';
-const AUDIO_DELETE_MAX_ATTEMPTS = 3;
 const MAX_UPLOAD_AUDIO_BASE64_CHARS = 820_000; // 约 600KB 原始 WAV
 const AUDIO_LLM_TIMEOUT_WORD_MS = 2_800;
 const AUDIO_LLM_TIMEOUT_SENTENCE_MS = 4_300;
-// 音频函数保持事件函数形态，名称可按部署环境覆盖；默认与现有函数名一致。
-const LITERACY_AUDIO_GENERATOR_FUNCTION = process.env.LITERACY_AUDIO_GENERATOR_FUNCTION || 'generate-literacy-audio';
 
 function requiredEnv(name) {
   const value = process.env[name];
@@ -723,7 +722,6 @@ async function saveHelpedCharacter(childId, helpRequestId, rawItems, rawRecogniz
     });
     if (!taskId) throw new HttpError(500, '待认识字收录失败');
     const created = [{ id: taskId, character }];
-    await triggerNewLiteracyTaskAudio(created);
     await generatePhoneticAssets(4);
     return { created, knownCharacters: [], skippedExistingCharacters: [], skippedRecognizedCharacters: [] };
   }
@@ -738,7 +736,6 @@ async function saveHelpedCharacter(childId, helpRequestId, rawItems, rawRecogniz
   if (!generated.created.some((item) => item.character === character)) {
     throw new HttpError(409, '目标字未能加入已认识，请重试');
   }
-  await triggerNewLiteracyTaskAudio(generated.created);
   await generatePhoneticAssets(4);
   return generated;
 }
@@ -926,43 +923,29 @@ async function generatePhoneticAssets(limit = 50) {
   return result;
 }
 
-function audioGeneratorClient() {
-  // 复用评测服务端既有的腾讯云服务端凭证；该 CAM 身份需仅对目标音频函数拥有 InvokeFunction 权限。
-  return new ScfClient({
-    credential: { secretId: STS_SECRET_ID, secretKey: STS_SECRET_KEY },
-    region: TENCENT_REGION,
-    profile: { httpProfile: { endpoint: 'scf.tencentcloudapi.com' } }
+async function synthesizeLiteracyAudio(childId, body) {
+  const target = await loadTarget(
+    childId,
+    body.literacyCharacterId,
+    body.targetType,
+    body.sentenceText,
+    body.wordText,
+    body.contentSource
+  );
+  let spokenText = target.targetText;
+  if (target.targetType === 'word' && typeof body.clickedText === 'string' && body.clickedText.trim()) {
+    const requestedWord = body.clickedText.trim();
+    const validWords = target.targetText.split(/[，,、\s]+/).filter(Boolean);
+    if (!validWords.includes(requestedWord)) {
+      throw new HttpError(400, '点读词语不属于当前教学内容');
+    }
+    spokenText = requestedWord;
+  }
+  return synthesizeLiteracySpeech({
+    text: spokenText,
+    targetType: target.targetType,
+    config: resolveLiteracyTtsConfig(process.env)
   });
-}
-
-/**
- * 任务已入库后，以异步事件逐条定向唤醒音频函数。仅等待腾讯云受理事件，绝不等待
- * TTS 合成完成；投递失败也不回滚识字任务，原有定时扫描仍会兜底生成。
- */
-async function triggerNewLiteracyTaskAudio(createdTasks, client = audioGeneratorClient()) {
-  const recordIds = [...new Set((createdTasks || []).map((task) => task?.id).filter((id) => typeof id === 'string' && id))];
-  if (!recordIds.length) return { accepted: 0, failed: 0 };
-  const requests = recordIds.map((recordId) => Promise.resolve().then(() => client.Invoke({
-    FunctionName: LITERACY_AUDIO_GENERATOR_FUNCTION,
-    InvocationType: 'Event',
-    // ClientContext 会原样作为事件函数 event 入参，生成器据此只处理本次新建的任务。
-    ClientContext: JSON.stringify({
-      source: 'task',
-      record_id: recordId,
-      limit: 50,
-      concurrency: 3,
-      only_missing_or_invalid: true
-    })
-  })));
-  const results = await Promise.allSettled(requests);
-  const failures = results.filter((result) => result.status === 'rejected');
-  failures.forEach((result) => {
-    console.error('识字任务音频异步投递失败', {
-      function: LITERACY_AUDIO_GENERATOR_FUNCTION,
-      error: String(result.reason?.message || result.reason || '未知错误').slice(0, 500)
-    });
-  });
-  return { accepted: results.length - failures.length, failed: failures.length };
 }
 
 function examplesFromJson(value) {
@@ -1666,15 +1649,14 @@ async function completeLiteracyCharacter(childId, literacyCharacterId, hasCharac
 }
 
 /**
- * “存库”是一次服务端受控的转移。只有教学音频全部删除后才提交；若删除失败，
- * 立即撤销本次新增的字库记录并恢复复习数据，等待孩子再次主动点击“存库”。
+ * 将已认识字存入字库并移除复习卡与对应音素资产；点读音频已改为端云无状态实时合成，
+ * 不再触发 Storage 删除或因旧音频清理失败而阻塞存库。
  */
-async function archiveRecognizedCharacter(childId, recognizedCharacterId) {
+async function archiveRecognizedCharacter(childId, recognizedCharacterId, supabaseRequest = supabase) {
   if (typeof recognizedCharacterId !== 'string' || !recognizedCharacterId.trim()) {
     throw new HttpError(400, 'recognizedCharacterId 必填');
   }
-  const target = await loadRecognizedArchiveTarget(childId, recognizedCharacterId);
-  const result = await supabase('rpc/archive_recognized_character_with_phonetic_assets', {
+  const result = await supabaseRequest('rpc/archive_recognized_character_with_phonetic_assets', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -1682,31 +1664,12 @@ async function archiveRecognizedCharacter(childId, recognizedCharacterId) {
       p_recognized_character_id: recognizedCharacterId
     })
   });
-  // 存库提示只能在教学音频也同步删除完成后返回。失败不进入后台清理队列，
-  // 而是撤销这一次转移；孩子下次点击“存库”才会重新开始。
-  if (target) {
-    try {
-      await deleteArchivedTeachingAudio(target);
-    } catch (cleanupError) {
-      try {
-        await rollbackRecognizedArchive(target);
-      } catch (rollbackError) {
-        console.error('存库音频清理失败后回滚失败', {
-          recognizedCharacterId: target.id,
-          cleanupError: audioCleanupError(cleanupError),
-          rollbackError: audioCleanupError(rollbackError)
-        });
-        throw new HttpError(500, '教学音频清理失败，且存库回滚失败，请联系管理员');
-      }
-      throw cleanupError;
-    }
-  }
   return result || { archived: true };
 }
 
 /**
  * 将复习字重新排到首页的“新字”队列：只允许孩子本人更新自己的收录时间。
- * 复习内容、音频和学习记录都不变，首页会据此从当天开始重新计算三天学习期。
+ * 复习内容与学习记录不变，首页会据此从当天开始重新计算三天学习期。
  */
 async function topRecognizedCharacter(childId, recognizedCharacterId) {
   if (typeof recognizedCharacterId !== 'string' || !recognizedCharacterId.trim()) {
@@ -1742,204 +1705,6 @@ async function topRecognizedCharacterByCharacter(childId, character, recognizedA
     throw new HttpError(404, `未找到已认识汉字“${character}”`);
   }
   return { recognizedAt: updated[0].recognized_at || nextRecognizedAt };
-}
-
-async function loadRecognizedArchiveTarget(childId, recognizedCharacterId) {
-  const recognizedFields = [
-    'id', 'child_id', 'character', 'source_literacy_character_id',
-    'character_audio_url', 'character_audio_version', 'character_audio_hash', 'words', 'sentences'
-  ].join(',');
-  const rows = await supabase(
-    `recognized_characters?select=${recognizedFields}&id=eq.${encodeURIComponent(recognizedCharacterId)}&child_id=eq.${encodeURIComponent(childId)}&limit=1`
-  );
-  const recognized = Array.isArray(rows) ? rows[0] || null : null;
-  if (!recognized) return null;
-
-  const [knownRows, sourceTaskRows, assets] = await Promise.all([
-    supabase(
-      `known_characters?select=character&user_id=eq.${encodeURIComponent(childId)}&character=eq.${encodeURIComponent(recognized.character)}&limit=1`
-    ),
-    recognized.source_literacy_character_id
-      ? supabase(
-        `child_literacy_characters?select=id,character_audio_url,character_audio_version,character_audio_hash,words,sentences&id=eq.${encodeURIComponent(recognized.source_literacy_character_id)}&child_id=eq.${encodeURIComponent(childId)}&limit=1`
-      )
-      : Promise.resolve([]),
-    listArchivedTeachingAudio(recognized)
-  ]);
-  return {
-    ...recognized,
-    knownCharacterExisted: Array.isArray(knownRows) && knownRows.length > 0,
-    sourceTask: Array.isArray(sourceTaskRows) ? sourceTaskRows[0] || null : null,
-    assets
-  };
-}
-
-function archivedAudioMetadata(record) {
-  return {
-    character_audio_url: record.character_audio_url,
-    character_audio_version: record.character_audio_version,
-    character_audio_hash: record.character_audio_hash,
-    words: record.words,
-    sentences: record.sentences
-  };
-}
-
-async function rollbackRecognizedArchive(target, supabaseRequest = supabase) {
-  const restoreOptions = {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' }
-  };
-  const now = new Date().toISOString();
-  const restoreCalls = [
-    supabaseRequest(
-      `recognized_characters?id=eq.${encodeURIComponent(target.id)}&child_id=eq.${encodeURIComponent(target.child_id)}`,
-      { ...restoreOptions, body: JSON.stringify(archivedAudioMetadata(target)) }
-    )
-  ];
-  if (target.sourceTask) {
-    restoreCalls.push(supabaseRequest(
-      `child_literacy_characters?id=eq.${encodeURIComponent(target.sourceTask.id)}&child_id=eq.${encodeURIComponent(target.child_id)}`,
-      { ...restoreOptions, body: JSON.stringify(archivedAudioMetadata(target.sourceTask)) }
-    ));
-  }
-  for (const asset of (target.assets || []).filter((item) => item.status !== 'deleted')) {
-    restoreCalls.push(supabaseRequest(
-      `literacy_tts_assets?id=eq.${encodeURIComponent(asset.id)}&status=neq.deleted`,
-      {
-        ...restoreOptions,
-        body: JSON.stringify({ status: asset.status, last_error: null, updated_at: now })
-      }
-    ));
-  }
-  await Promise.all(restoreCalls);
-
-  // 同字可能在本次操作前已存在于字库；这种历史记录绝不能随回滚删除。
-  if (!target.knownCharacterExisted) {
-    await supabaseRequest(
-      `known_characters?user_id=eq.${encodeURIComponent(target.child_id)}&character=eq.${encodeURIComponent(target.character)}`,
-      { method: 'DELETE', headers: { Prefer: 'return=minimal' } }
-    );
-  }
-}
-
-function teachingAudioPath(asset) {
-  if (asset.object_path) return asset.object_path;
-  const filename = asset.item_type === 'character'
-    ? 'character.mp3'
-    : `${asset.item_type}-${asset.item_order}.mp3`;
-  if (asset.root_literacy_character_id) {
-    return `${asset.voice_version}/task/${asset.root_literacy_character_id}/${filename}`;
-  }
-  if (asset.recognized_character_id) {
-    return `${asset.voice_version}/recognized/${asset.recognized_character_id}/${filename}`;
-  }
-  throw new Error(`教学音频资产 ${asset.id} 缺少归属记录`);
-}
-
-function encodeStoragePath(path) {
-  return path.split('/').map(encodeURIComponent).join('/');
-}
-
-function audioCleanupError(error) {
-  const message = String(error?.message || error || '未知错误')
-    .replace(/Bearer\s+[^\s,;]+/ig, 'Bearer [已隐藏]')
-    .replace(/(secret(?:id|key)?|token|apikey)\s*[=:]\s*[^\s,;]+/ig, '$1=[已隐藏]');
-  return message.slice(0, 500);
-}
-
-function audioDeleteRetryable(error) {
-  const status = Number(error?.status || error?.statusCode || 0);
-  return status === 429 || status >= 500 || /^(ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENOTFOUND)$/i.test(String(error?.code || ''));
-}
-
-function wait(milliseconds) {
-  return new Promise((resolve) => setTimeout(resolve, milliseconds));
-}
-
-async function deleteTeachingAudioObject(asset, fetchImpl = fetch) {
-  const objectPath = teachingAudioPath(asset);
-  const result = await fetchImpl(
-    `${SUPABASE_URL}/storage/v1/object/${AUDIO_BUCKET}/${encodeStoragePath(objectPath)}`,
-    {
-      method: 'DELETE',
-      headers: {
-        apikey: SUPABASE_SERVICE_ROLE_KEY,
-        Authorization: `Bearer ${SUPABASE_SERVICE_ROLE_KEY}`
-      }
-    }
-  );
-  const body = await result.text();
-  const alreadyMissing = result.status === 404
-    || /"statusCode"\s*:\s*"?404"?|"code"\s*:\s*"NoSuchKey"|Object not found/i.test(body);
-  if (result.ok || alreadyMissing) return;
-  const error = new Error(`教学音频删除失败，HTTP ${result.status}`);
-  error.status = result.status;
-  throw error;
-}
-
-async function deleteTeachingAudioWithRetry(asset, fetchImpl = fetch, waitFn = wait) {
-  let lastError;
-  for (let attempt = 1; attempt <= AUDIO_DELETE_MAX_ATTEMPTS; attempt++) {
-    try {
-      await deleteTeachingAudioObject(asset, fetchImpl);
-      return;
-    } catch (error) {
-      lastError = error;
-      if (!audioDeleteRetryable(error) || attempt === AUDIO_DELETE_MAX_ATTEMPTS) break;
-      await waitFn(250 * (2 ** (attempt - 1)));
-    }
-  }
-  throw lastError;
-}
-
-async function listArchivedTeachingAudio(target, supabaseRequest = supabase) {
-  const fields = 'id,object_path,voice_version,item_type,item_order,root_literacy_character_id,recognized_character_id,status';
-  const queries = [
-    `literacy_tts_assets?select=${fields}&status=neq.deleted&recognized_character_id=eq.${encodeURIComponent(target.id)}`
-  ];
-  if (target.source_literacy_character_id) {
-    queries.push(
-      `literacy_tts_assets?select=${fields}&status=neq.deleted&root_literacy_character_id=eq.${encodeURIComponent(target.source_literacy_character_id)}`
-    );
-  }
-  const pages = await Promise.all(queries.map((query) => supabaseRequest(query)));
-  return [...new Map(pages.flat().filter(Boolean).map((asset) => [asset.id, asset])).values()];
-}
-
-async function deleteArchivedTeachingAudio(target, {
-  supabaseRequest = supabase,
-  fetchImpl = fetch,
-  waitFn = wait
-} = {}) {
-  const assets = await listArchivedTeachingAudio(target, supabaseRequest);
-  for (const asset of assets) {
-    try {
-      await deleteTeachingAudioWithRetry(asset, fetchImpl, waitFn);
-      await supabaseRequest(`literacy_tts_assets?id=eq.${encodeURIComponent(asset.id)}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-        body: JSON.stringify({ status: 'deleted', deleted_at: new Date().toISOString(), last_error: null, updated_at: new Date().toISOString() })
-      });
-    } catch (error) {
-      throw new HttpError(503, '教学音频清理失败，请稍后重试');
-    }
-  }
-
-  const deleteOptions = { method: 'DELETE', headers: { Prefer: 'return=minimal' } };
-  await supabaseRequest(
-    `literacy_tts_assets?recognized_character_id=eq.${encodeURIComponent(target.id)}&status=eq.deleted`,
-    deleteOptions
-  );
-  if (target.source_literacy_character_id) {
-    await supabaseRequest(
-      `literacy_tts_assets?root_literacy_character_id=eq.${encodeURIComponent(target.source_literacy_character_id)}&status=eq.deleted`,
-      deleteOptions
-    );
-  }
-  await supabaseRequest(
-    `recognized_characters?id=eq.${encodeURIComponent(target.id)}`,
-    deleteOptions
-  );
 }
 
 async function handler(event) {
@@ -2012,6 +1777,9 @@ async function handler(event) {
   }
   if (body.action === 'evaluate_reading_audio') {
     return response(200, await evaluateReadingAudio(childId, body));
+  }
+  if (body.action === 'synthesize_literacy_audio') {
+    return response(200, await synthesizeLiteracyAudio(childId, body));
   }
   if (body.action === 'prepare_evaluation') {
     return response(200, { evaluation: await prepareEvaluation(childId, body) });
@@ -2118,17 +1886,13 @@ async function handler(event) {
   }
   if (body.action === 'save_literacy_tasks') {
     const generated = await saveGeneratedLiteracyTasks(childId, body.characters, body.items);
-    const audioGeneration = await triggerNewLiteracyTaskAudio(generated.created);
     const phoneticGeneration = await generatePhoneticAssets(Math.max(1, generated.created.length * 4));
-    return response(201, { status: 'created', generated, audioGeneration, phoneticGeneration });
+    return response(201, { status: 'created', generated, phoneticGeneration });
   }
   if (body.action === 'save_recognized_literacy_tasks') {
     const generated = await saveGeneratedLiteracyTasks(childId, body.characters, body.items, 'recognized', false, body.recognizedDate);
-    // 新建根任务已经在数据库内完成迁移；TTS 仍按根任务生成，迁移脚本中的 trigger
-    // 会将资产同时关联至已认识记录，使生成的 URL 同步回写两张表。
-    const audioGeneration = await triggerNewLiteracyTaskAudio(generated.created);
     const phoneticGeneration = await generatePhoneticAssets(Math.max(1, generated.created.length * 4));
-    return response(201, { status: 'recognized_created', generated, audioGeneration, phoneticGeneration });
+    return response(201, { status: 'recognized_created', generated, phoneticGeneration });
   }
   throw new HttpError(400, '未知 action');
 }
@@ -2151,11 +1915,7 @@ exports._private = {
   saveHelpedCharacter,
   archiveRecognizedCharacter,
   topRecognizedCharacter,
-  rollbackRecognizedArchive,
-  deleteArchivedTeachingAudio,
-  deleteTeachingAudioWithRetry,
-  teachingAudioPath,
-  triggerNewLiteracyTaskAudio,
+  synthesizeLiteracyAudio,
   phonemesForText,
   normalizePhonemeTokens,
   wordListForPhonemeTokens,

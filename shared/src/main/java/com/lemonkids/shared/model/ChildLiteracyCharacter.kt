@@ -10,9 +10,6 @@ data class ChildLiteracyCharacter(
     @SerialName("family_id") val familyId: String = "",
     @SerialName("child_id") val childId: String = "",
     @SerialName("character") val character: String = "",
-    @SerialName("character_audio_url") val characterAudioUrl: String = "",
-    @SerialName("character_audio_version") val characterAudioVersion: String? = null,
-    @SerialName("character_audio_hash") val characterAudioHash: String? = null,
     @SerialName("words") val words: List<LiteracyExample> = emptyList(),
     @SerialName("sentences") val sentences: List<LiteracyExample> = emptyList(),
     @SerialName("character_read_status") val characterReadStatus: LiteracyReadStatus = LiteracyReadStatus.UNREAD,
@@ -28,10 +25,7 @@ data class ChildLiteracyCharacter(
 
 @Serializable
 data class LiteracyExample(
-    @SerialName("text") val text: String = "",
-    @SerialName("audio_url") val audioUrl: String = "",
-    @SerialName("audio_version") val audioVersion: String? = null,
-    @SerialName("audio_hash") val audioHash: String? = null
+    @SerialName("text") val text: String = ""
 )
 
 @Serializable
