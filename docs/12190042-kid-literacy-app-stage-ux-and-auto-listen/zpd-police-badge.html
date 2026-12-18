@@ -1,0 +1,460 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZPD 黄金警徽 · HTML 矢量动画组件</title>
+  <style>
+    :root {
+      --bg-day: linear-gradient(135deg, #fffdf7 0%, #eef6ff 100%);
+      --bg-night: radial-gradient(circle at 50% 35%, #2c313b 0%, #171a20 100%);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    body {
+      margin: 0;
+      font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "PingFang SC", "Segoe UI", sans-serif);
+      background: transparent;
+      color: var(--foreground, #1e3557);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 12px 0;
+      transition: background 0.35s ease, color 0.35s ease;
+    }
+
+    body.dark-surface {
+      background: #171a20;
+      color: #eef4ff;
+    }
+
+    .demo-card {
+      width: 100%;
+      padding: 16px;
+      border-radius: var(--radius, 20px);
+      background: transparent;
+      text-align: center;
+    }
+
+    body.dark-surface .demo-card {
+      background: rgba(26, 30, 38, 0.85);
+    }
+
+    h1 {
+      margin: 0 0 8px;
+      font-size: 20px;
+      font-weight: 800;
+    }
+
+    p.subtitle {
+      margin: 0 0 22px;
+      font-size: 13px;
+      opacity: 0.78;
+    }
+
+    .stage-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 36px;
+      margin-bottom: 24px;
+    }
+
+    .badge-rail {
+      display: inline-flex;
+      align-items: center;
+      gap: 12px;
+      padding: 10px 18px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.9);
+      border: 2.5px solid #ffd45a;
+      box-shadow: 0 8px 22px rgba(246, 185, 38, 0.18);
+    }
+
+    body.dark-surface .badge-rail {
+      background: rgba(255, 255, 255, 0.1);
+    }
+
+    /* ==================== 可直接复用的 ZPD 警徽动画样式 ==================== */
+    .zpd-badge {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      width: var(--badge-size, 148px);
+      height: calc(var(--badge-size, 148px) * 1.075);
+      user-select: none;
+      cursor: pointer;
+    }
+
+    .zpd-badge__ring {
+      position: absolute;
+      inset: -14%;
+      border-radius: 50%;
+      border: 4px solid #ffbd1b;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    .zpd-badge__svg {
+      width: 100%;
+      height: 100%;
+      overflow: visible;
+      transform-origin: center center;
+      transition: filter 0.35s ease, opacity 0.35s ease, transform 0.3s ease;
+    }
+
+    .zpd-badge.is-unlit .zpd-badge__svg {
+      filter: grayscale(0.88) brightness(0.95) contrast(0.92);
+      opacity: 0.42;
+      transform: scale(0.95);
+    }
+
+    .zpd-badge.is-lit .zpd-badge__svg {
+      filter: drop-shadow(0 6px 14px rgba(178, 114, 0, 0.35));
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .zpd-badge.is-just-lit .zpd-badge__svg {
+      animation: zpdBadgePop 0.68s cubic-bezier(0.22, 1.28, 0.36, 1) forwards;
+    }
+
+    .zpd-badge.is-just-lit .zpd-badge__ring {
+      animation: zpdBurstRing 0.72s ease-out forwards;
+    }
+
+    .zpd-badge.is-lit .zpd-badge__shimmer {
+      animation: zpdShimmerSweep 3.2s ease-in-out infinite;
+    }
+
+    .zpd-badge.is-unlit .zpd-badge__shimmer {
+      opacity: 0;
+    }
+
+    @keyframes zpdBadgePop {
+      0% {
+        transform: scale(0.45) rotate(-26deg);
+      }
+      42% {
+        transform: scale(1.36) rotate(9deg);
+      }
+      72% {
+        transform: scale(0.96) rotate(-4deg);
+      }
+      100% {
+        transform: scale(1.02) rotate(0deg);
+      }
+    }
+
+    @keyframes zpdBurstRing {
+      0% {
+        transform: scale(0.55);
+        opacity: 0.92;
+      }
+      100% {
+        transform: scale(1.52);
+        opacity: 0;
+      }
+    }
+
+    @keyframes zpdShimmerSweep {
+      0%, 62% {
+        transform: translateX(-260px);
+        opacity: 0;
+      }
+      74% {
+        opacity: 0.65;
+      }
+      100% {
+        transform: translateX(340px);
+        opacity: 0;
+      }
+    }
+    /* ===================================================================== */
+
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+    }
+
+    button {
+      border: none;
+      border-radius: 999px;
+      padding: 10px 18px;
+      font-size: 14px;
+      font-weight: 700;
+      cursor: pointer;
+      color: #ffffff;
+      background: linear-gradient(180deg, #ffba24 0%, #ea8f08 100%);
+      box-shadow: 0 6px 14px rgba(234, 143, 8, 0.28);
+      transition: transform 0.15s ease;
+    }
+
+    button.secondary {
+      background: #2f5fb8;
+      box-shadow: 0 6px 14px rgba(47, 95, 184, 0.24);
+    }
+
+    button:active {
+      transform: scale(0.96);
+    }
+  </style>
+</head>
+<body>
+  <div class="demo-card">
+    <h1>ZPD 黄金警徽 · HTML 透明矢量动画组件</h1>
+    <p class="subtitle">可直接复制页面中的 <code>&lt;svg&gt;</code> 与 <code>.zpd-badge</code> CSS 动画；点击警徽或下方按钮查看点亮/未点亮效果</p>
+
+    <div class="stage-row">
+      <!-- 大尺寸主展示徽章 -->
+      <div id="hero-badge" class="zpd-badge is-lit" style="--badge-size: 168px;" title="点击触发点亮动画">
+        <span class="zpd-badge__ring"></span>
+        <svg class="zpd-badge__svg" viewBox="0 0 400 430" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="ZPD Officer Police Badge">
+          <defs>
+            <!-- 盾牌外框金色渐变 -->
+            <linearGradient id="zpd-gold-rim" x1="14%" y1="6%" x2="86%" y2="94%">
+              <stop offset="0%" stop-color="#FFF5B0" />
+              <stop offset="24%" stop-color="#F6C846" />
+              <stop offset="52%" stop-color="#C88710" />
+              <stop offset="76%" stop-color="#FCE072" />
+              <stop offset="100%" stop-color="#8A5202" />
+            </linearGradient>
+
+            <!-- 盾牌倒角高光渐变 -->
+            <linearGradient id="zpd-gold-bevel" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#FFF9D2" />
+              <stop offset="50%" stop-color="#D9981B" />
+              <stop offset="100%" stop-color="#764300" />
+            </linearGradient>
+
+            <!-- 凹陷底盘金底 -->
+            <radialGradient id="zpd-field-gold" cx="44%" cy="38%" r="68%">
+              <stop offset="0%" stop-color="#F9D562" />
+              <stop offset="58%" stop-color="#D49A24" />
+              <stop offset="100%" stop-color="#9A6408" />
+            </radialGradient>
+
+            <!-- 金色圆环轨道渐变 -->
+            <linearGradient id="zpd-ring-gold" x1="18%" y1="10%" x2="82%" y2="90%">
+              <stop offset="0%" stop-color="#FFF3A8" />
+              <stop offset="45%" stop-color="#E7B336" />
+              <stop offset="100%" stop-color="#B0740D" />
+            </linearGradient>
+
+            <!-- 飘带金色渐变 -->
+            <linearGradient id="zpd-ribbon-gold" x1="0%" y1="0%" x2="100%" y2="25%">
+              <stop offset="0%" stop-color="#D79B21" />
+              <stop offset="28%" stop-color="#FFF19F" />
+              <stop offset="56%" stop-color="#F4C744" />
+              <stop offset="85%" stop-color="#D39218" />
+              <stop offset="100%" stop-color="#A16707" />
+            </linearGradient>
+
+            <!-- 中心皇家蓝珐琅底盘 -->
+            <radialGradient id="zpd-blue-enamel" cx="38%" cy="34%" r="65%">
+              <stop offset="0%" stop-color="#295ED8" />
+              <stop offset="48%" stop-color="#133DA6" />
+              <stop offset="100%" stop-color="#071B54" />
+            </radialGradient>
+
+            <!-- 立体五角星亮面与暗面 -->
+            <linearGradient id="zpd-star-light" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#FFFBE0" />
+              <stop offset="100%" stop-color="#F4C438" />
+            </linearGradient>
+            <linearGradient id="zpd-star-dark" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#CA8C15" />
+              <stop offset="100%" stop-color="#865103" />
+            </linearGradient>
+
+            <!-- 金属流光扫光遮罩 -->
+            <linearGradient id="zpd-shimmer-grad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="rgba(255,255,255,0)" />
+              <stop offset="48%" stop-color="rgba(255,252,224,0.68)" />
+              <stop offset="54%" stop-color="rgba(255,255,255,0.85)" />
+              <stop offset="100%" stop-color="rgba(255,255,255,0)" />
+            </linearGradient>
+
+            <!-- 内部圆点凸纹底纹 -->
+            <pattern id="zpd-stipple" width="12" height="12" patternUnits="userSpaceOnUse">
+              <circle cx="3" cy="3" r="2.2" fill="#7D4C03" opacity="0.6" />
+              <circle cx="2.5" cy="2.5" r="1.7" fill="#FFEC9E" opacity="0.88" />
+              <circle cx="9" cy="9" r="2.2" fill="#7D4C03" opacity="0.6" />
+              <circle cx="8.5" cy="8.5" r="1.7" fill="#FFEC9E" opacity="0.88" />
+            </pattern>
+
+            <!-- 盾牌路径与裁剪区 -->
+            <path id="zpd-shield-outer" d="M 200 44 C 232 45 262 27 288 26 C 312 26 336 58 358 94 C 338 118 326 142 332 174 C 344 218 368 258 364 300 C 358 356 286 382 200 408 C 114 382 42 356 36 300 C 32 258 56 218 68 174 C 74 142 62 118 42 94 C 64 58 88 26 112 26 C 138 27 168 45 200 44 Z" />
+            <path id="zpd-shield-inner" d="M 200 66 C 228 67 254 51 280 50 C 299 50 315 71 332 97 C 314 120 304 144 310 178 C 322 218 343 256 339 294 C 334 340 272 361 200 385 C 128 361 66 340 61 294 C 57 256 78 218 90 178 C 96 144 86 120 68 97 C 85 71 101 50 120 50 C 146 51 172 67 200 66 Z" />
+
+            <clipPath id="zpd-clip-outer">
+              <use href="#zpd-shield-outer" />
+            </clipPath>
+            <clipPath id="zpd-clip-inner">
+              <use href="#zpd-shield-inner" />
+            </clipPath>
+
+            <!-- 弧形文字路径 -->
+            <path id="zpd-arc-officer" d="M 114 114 Q 200 78 286 114" />
+            <path id="zpd-arc-trust" d="M 128 174 A 84 84 0 0 1 272 174" />
+            <path id="zpd-arc-lower-ring" d="M 103 206 A 97 97 0 0 0 297 206" />
+            <path id="zpd-arc-police" d="M 96 350 Q 200 386 304 350" />
+          </defs>
+
+          <!-- 1. 外层金属盾牌轮廓 + 立体倒角 -->
+          <use href="#zpd-shield-outer" fill="url(#zpd-gold-rim)" stroke="#6C3E00" stroke-width="5.5" stroke-linejoin="round" />
+          <use href="#zpd-shield-outer" fill="none" stroke="url(#zpd-gold-bevel)" stroke-width="11" stroke-linejoin="round" clip-path="url(#zpd-clip-outer)" opacity="0.65" />
+
+          <!-- 2. 盾内凹陷区与点阵金属凸纹 -->
+          <use href="#zpd-shield-inner" fill="url(#zpd-field-gold)" stroke="#6E4102" stroke-width="3.2" stroke-linejoin="round" />
+          <g clip-path="url(#zpd-clip-inner)">
+            <rect x="40" y="36" width="320" height="365" fill="url(#zpd-stipple)" />
+            <use href="#zpd-shield-inner" fill="none" stroke="#FFF4B5" stroke-width="3" opacity="0.55" />
+          </g>
+
+          <!-- 3. 中央同心圆徽章环 -->
+          <circle cx="200" cy="216" r="113" fill="url(#zpd-ring-gold)" stroke="#6A3E02" stroke-width="3.5" />
+          <circle cx="200" cy="216" r="108.5" fill="none" stroke="#FFF5BD" stroke-width="1.8" opacity="0.7" />
+          <circle cx="200" cy="216" r="71" fill="none" stroke="#704203" stroke-width="3" />
+
+          <!-- 4. 内圈铭文：TRUST 与 INTEGRITY · BRAVERY -->
+          <text fill="#261B06" font-family="Arial Black, Impact, sans-serif" font-weight="900" font-size="21" letter-spacing="3.2">
+            <textPath href="#zpd-arc-trust" startOffset="50%" text-anchor="middle">TRUST</textPath>
+          </text>
+          <text fill="#261B06" font-family="Arial Black, Helvetica Neue, sans-serif" font-weight="900" font-size="18.5" letter-spacing="2.2">
+            <textPath href="#zpd-arc-lower-ring" startOffset="25%" text-anchor="middle">INTEGRITY</textPath>
+          </text>
+          <text fill="#261B06" font-family="Arial Black, Helvetica Neue, sans-serif" font-weight="900" font-size="18.5" letter-spacing="2.2">
+            <textPath href="#zpd-arc-lower-ring" startOffset="75%" text-anchor="middle">BRAVERY</textPath>
+          </text>
+          <!-- 底部中央分隔金属铆钉圆点 -->
+          <circle cx="200" cy="306" r="4.6" fill="#E3AB2C" stroke="#6B3E02" stroke-width="1.5" />
+          <circle cx="199" cy="305" r="1.8" fill="#FFF7C8" />
+
+          <!-- 5. 中心深皇家蓝圆形珐琅 + 10 棱面立体金星 -->
+          <circle cx="200" cy="216" r="66" fill="url(#zpd-gold-rim)" stroke="#6B3F02" stroke-width="2" />
+          <circle cx="200" cy="216" r="61" fill="url(#zpd-blue-enamel)" stroke="#07184A" stroke-width="2" />
+          <!-- 珐琅微弧光泽 -->
+          <path d="M 152 192 A 54 54 0 0 1 244 182" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="4" stroke-linecap="round" />
+
+          <!-- 10 个三角棱面构成真立体五角星 (外半径54, 内半径21.5, 中心200,216) -->
+          <g id="zpd-faceted-star">
+            <!-- 顶角 (0deg) 左右半面 -->
+            <polygon points="200,216 200,162 212.6,198.6" fill="url(#zpd-star-light)" />
+            <polygon points="200,216 200,162 187.4,198.6" fill="url(#zpd-star-dark)" />
+            <!-- 右上角 (72deg) 上下半面 -->
+            <polygon points="200,216 251.4,199.3 212.6,198.6" fill="url(#zpd-star-dark)" />
+            <polygon points="200,216 251.4,199.3 220.4,222.6" fill="url(#zpd-star-light)" />
+            <!-- 右下角 (144deg) 左右半面 -->
+            <polygon points="200,216 231.7,259.7 220.4,222.6" fill="url(#zpd-star-dark)" />
+            <polygon points="200,216 231.7,259.7 200,237.5" fill="url(#zpd-star-light)" />
+            <!-- 左下角 (216deg) 左右半面 -->
+            <polygon points="200,216 168.3,259.7 200,237.5" fill="url(#zpd-star-dark)" />
+            <polygon points="200,216 168.3,259.7 179.6,222.6" fill="url(#zpd-star-light)" />
+            <!-- 左上角 (288deg) 上下半面 -->
+            <polygon points="200,216 148.6,199.3 179.6,222.6" fill="url(#zpd-star-dark)" />
+            <polygon points="200,216 148.6,199.3 187.4,198.6" fill="url(#zpd-star-light)" />
+            <!-- 五角星细轮廓提升锐利度 -->
+            <polygon
+              points="200,162 212.6,198.6 251.4,199.3 220.4,222.6 231.7,259.7 200,237.5 168.3,259.7 179.6,222.6 148.6,199.3 187.4,198.6"
+              fill="none" stroke="#6E4002" stroke-width="1.6" stroke-linejoin="round" />
+          </g>
+
+          <!-- 6. 顶部 OFFICER 弧形卷带 -->
+          <g id="zpd-officer-banner">
+            <path d="M 103 86 L 116 122 L 94 110 Z" fill="#8B5505" />
+            <path d="M 297 86 L 284 122 L 306 110 Z" fill="#8B5505" />
+            <path d="M 102 86 Q 200 48 298 86 L 282 122 Q 200 88 118 122 Z" fill="url(#zpd-ribbon-gold)" stroke="#683D01" stroke-width="2.8" stroke-linejoin="round" />
+            <path d="M 108 89 Q 200 54 292 89" fill="none" stroke="#FFF8CA" stroke-width="2" opacity="0.85" />
+            <text fill="#241905" font-family="Arial Black, Impact, sans-serif" font-weight="900" font-size="22.5" letter-spacing="4">
+              <textPath href="#zpd-arc-officer" startOffset="50%" text-anchor="middle">OFFICER</textPath>
+            </text>
+          </g>
+
+          <!-- 7. 底部 POLICE 弧形卷带与深蓝字 -->
+          <g id="zpd-police-banner">
+            <path d="M 76 312 L 96 300 L 106 322 Z" fill="#8A5404" />
+            <path d="M 324 312 L 304 300 L 294 322 Z" fill="#8A5404" />
+            <path d="M 76 312 Q 200 350 324 312 L 304 366 Q 200 403 96 366 Z" fill="url(#zpd-ribbon-gold)" stroke="#663B01" stroke-width="3" stroke-linejoin="round" />
+            <path d="M 83 316 Q 200 354 317 316" fill="none" stroke="#FFF8CC" stroke-width="2.2" opacity="0.85" />
+            <text fill="#0F3188" stroke="#07184A" stroke-width="0.9" font-family="Arial Black, Helvetica Neue, sans-serif" font-weight="900" font-size="37" letter-spacing="8">
+              <textPath href="#zpd-arc-police" startOffset="50%" text-anchor="middle">POLICE</textPath>
+            </text>
+          </g>
+
+          <!-- 8. 流光扫光条 (仅在点亮态周期性扫过盾牌区域) -->
+          <g clip-path="url(#zpd-clip-outer)">
+            <rect class="zpd-badge__shimmer" x="-80" y="-40" width="90" height="520" transform="rotate(24 200 215)" fill="url(#zpd-shimmer-grad)" />
+          </g>
+        </svg>
+      </div>
+
+      <!-- 模拟 App 顶栏 3 枚徽章进度条 -->
+      <div class="badge-rail" aria-label="三连徽章动画预览">
+        <div class="zpd-badge is-lit rail-item" style="--badge-size: 52px;">
+          <span class="zpd-badge__ring"></span>
+          <svg class="zpd-badge__svg" viewBox="0 0 400 430" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+        <div class="zpd-badge is-lit rail-item" style="--badge-size: 52px;">
+          <span class="zpd-badge__ring"></span>
+          <svg class="zpd-badge__svg" viewBox="0 0 400 430" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+        <div class="zpd-badge is-unlit rail-item" style="--badge-size: 52px;">
+          <span class="zpd-badge__ring"></span>
+          <svg class="zpd-badge__svg" viewBox="0 0 400 430" xmlns="http://www.w3.org/2000/svg"></svg>
+        </div>
+      </div>
+    </div>
+
+    <div class="controls">
+      <button id="btn-pop">模拟点亮弹跳动画</button>
+      <button id="btn-toggle-lit" class="secondary">切换 点亮 / 未点亮</button>
+      <button id="btn-toggle-bg" class="secondary">切换 浅色 / 深色背景</button>
+    </div>
+  </div>
+
+  <script>
+    const hero = document.getElementById('hero-badge');
+    const heroSvgMarkup = hero.querySelector('.zpd-badge__svg').innerHTML;
+
+    // 复用同一份矢量图形填充胶囊条中的徽章
+    document.querySelectorAll('.rail-item').forEach((el) => {
+      el.querySelector('.zpd-badge__svg').innerHTML = heroSvgMarkup;
+      el.addEventListener('click', () => triggerLitAnimation(el));
+    });
+
+    function triggerLitAnimation(badgeEl) {
+      badgeEl.classList.remove('is-unlit', 'is-just-lit');
+      badgeEl.classList.add('is-lit');
+      void badgeEl.offsetWidth; // 重置动画帧
+      badgeEl.classList.add('is-just-lit');
+    }
+
+    hero.addEventListener('click', () => triggerLitAnimation(hero));
+
+    document.getElementById('btn-pop').addEventListener('click', () => {
+      triggerLitAnimation(hero);
+      const thirdRail = document.querySelectorAll('.rail-item')[2];
+      triggerLitAnimation(thirdRail);
+    });
+
+    document.getElementById('btn-toggle-lit').addEventListener('click', () => {
+      const currentlyLit = hero.classList.contains('is-lit');
+      hero.classList.remove('is-just-lit');
+      hero.classList.toggle('is-lit', !currentlyLit);
+      hero.classList.toggle('is-unlit', currentlyLit);
+    });
+
+    document.getElementById('btn-toggle-bg').addEventListener('click', () => {
+      document.body.classList.toggle('dark-surface');
+    });
+  </script>
+</body>
+</html>

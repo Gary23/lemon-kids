@@ -29,9 +29,8 @@ enum class StageFinishDecision {
 
 /**
  * 纯 JVM 可测闯关导航状态机：
- * - 打开时默认落到第一个未满星关（若已全满星，则落在第 0 关且全部可自由回看）；
- * - 未读过且未满星的关卡禁止往后切换；只要读过至少一次（哪怕读错）即解锁往后切换；
- * - 随时允许向前切回之前关卡重读；
+ * - 打开时默认落到第一个未满星关（若已全满星，则落在第 0 关）；
+ * - 顶部主字/词/句步骤胶囊与「下一项 →」随时可自由切换；
  * - 最后一关完成时根据未满星列表决定直接完成或弹出二次确认。
  */
 data class ReadingStageState(
@@ -44,16 +43,9 @@ data class ReadingStageState(
     val incompleteItems: List<ReadingStageItem> get() = items.filterNot { it.isCompleted }
     val allCompleted: Boolean get() = items.all { it.isCompleted }
 
-    fun canJumpTo(targetIndex: Int): Boolean {
-        if (targetIndex !in items.indices) return false
-        if (targetIndex <= currentIndex) return true
-        for (i in 0 until targetIndex) {
-            if (!items[i].isUnlockedToAdvance) return false
-        }
-        return true
-    }
+    fun canJumpTo(targetIndex: Int): Boolean = targetIndex in items.indices
 
-    fun canGoNextOrFinish(): Boolean = currentItem.isUnlockedToAdvance
+    fun canGoNextOrFinish(): Boolean = items.isNotEmpty()
 
     fun jumpTo(targetIndex: Int): ReadingStageState =
         if (canJumpTo(targetIndex)) copy(currentIndex = targetIndex) else this
@@ -62,7 +54,7 @@ data class ReadingStageState(
         if (!isFirst) copy(currentIndex = currentIndex - 1) else this
 
     fun goNext(): ReadingStageState =
-        if (!isLast && canGoNextOrFinish()) copy(currentIndex = currentIndex + 1) else this
+        if (!isLast) copy(currentIndex = currentIndex + 1) else this
 
     fun firstIncompleteIndex(): Int? =
         items.indexOfFirst { !it.isCompleted }.takeIf { it >= 0 }

@@ -9,7 +9,7 @@ class ReadingStageNavigatorTest {
     private fun sampleItems(charStars: Int = 0, word1Stars: Int = 0, sentStars: Int = 0): List<ReadingStageItem> = listOf(
         ReadingStageItem(
             key = "char",
-            stepLabel = "字",
+            stepLabel = "主字",
             typeBadge = "认单字",
             target = ReadingTarget("id-1", "character", "袄"),
             correctReadings = charStars,
@@ -25,7 +25,7 @@ class ReadingStageNavigatorTest {
         ),
         ReadingStageItem(
             key = "sent-1",
-            stepLabel = "句",
+            stepLabel = "句子",
             typeBadge = "读句子",
             target = ReadingTarget("id-1", "sentence", "冬天穿上暖和的棉袄"),
             correctReadings = sentStars,
@@ -38,7 +38,7 @@ class ReadingStageNavigatorTest {
         val mid = ReadingStageState.initial(sampleItems(charStars = 3, word1Stars = 0, sentStars = 0))
         assertEquals(1, mid.currentIndex)
         assertTrue(mid.canJumpTo(0))
-        assertFalse(mid.canJumpTo(2))
+        assertTrue(mid.canJumpTo(2))
 
         val completed = ReadingStageState.initial(sampleItems(charStars = 3, word1Stars = 1, sentStars = 1))
         assertEquals(0, completed.currentIndex)
@@ -47,39 +47,29 @@ class ReadingStageNavigatorTest {
     }
 
     @Test
-    fun blocksForwardUntilAttemptedAndAllowsAdvanceAfterWrongReading() {
+    fun allowsFreeForwardAndBackwardJumpingAndChecksIssuesOnFinish() {
         var state = ReadingStageState.initial(sampleItems())
-        assertFalse(state.canGoNextOrFinish())
-        assertFalse(state.canJumpTo(1))
-
-        // 读错后标记 attemptedInSession，立即可往后切
-        state = state.recordWrong(setOf(0))
-        assertTrue(state.currentItem.hasWrong)
+        // 即使未朗读，也随时允许点「下一项」与任意顶部步骤胶囊。
         assertTrue(state.canGoNextOrFinish())
         assertTrue(state.canJumpTo(1))
+        assertTrue(state.canJumpTo(2))
 
         state = state.goNext()
         assertEquals(1, state.currentIndex)
-        // 词还未读，不能直接跳句子
-        assertFalse(state.canJumpTo(2))
 
-        // 词读对满星后解锁句子
-        state = state.recordPass(1)
-        assertTrue(state.canJumpTo(2))
         state = state.goNext()
         assertEquals(2, state.currentIndex)
         state = state.recordPass(1)
 
-        // 最后一关完成时，因为第 0 关（单字）未满星，必须走二次确认
+        // 最后一关完成时，因为第 0 关（主字）与第 1 关（词）未满星，必须走二次确认。
         assertEquals(StageFinishDecision.NEED_CONFIRM_WITH_ISSUES, state.evaluateFinishDecision())
-        assertEquals(listOf("char"), state.incompleteItems.map { it.key })
+        assertEquals(listOf("char", "word-1"), state.incompleteItems.map { it.key })
         assertEquals(0, state.firstIncompleteIndex())
 
-        // 随时可以跳回第 0 关重读
-        state = state.jumpTo(0)
-        assertEquals(0, state.currentIndex)
-        state = state.recordPass(3)
+        // 随时可以跳回任意未读关卡补读，全部读完后直接 ALL_COMPLETED。
+        state = state.jumpTo(0).recordPass(3)
         assertFalse(state.currentItem.hasWrong)
+        state = state.jumpTo(1).recordPass(1)
         assertEquals(StageFinishDecision.ALL_COMPLETED, state.evaluateFinishDecision())
     }
 }

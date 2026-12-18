@@ -10,6 +10,11 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import com.lemonkids.kidliteracy.HomeHubScreen
 import com.lemonkids.kidliteracy.TodayReadingScreen
+import com.lemonkids.kidliteracy.feature.reading.CloudReadingDecision
+import com.lemonkids.kidliteracy.feature.reading.CloudReadingEvaluationResult
+import com.lemonkids.kidliteracy.feature.reading.FocusedReadingStagePanel
+import com.lemonkids.kidliteracy.feature.reading.ReadingStageItem
+import com.lemonkids.kidliteracy.feature.reading.ReadingTarget
 import com.lemonkids.kidliteracy.ui.theme.LemonLiteracyTheme
 import com.lemonkids.shared.model.ChildLiteracyCharacter
 import org.junit.Assert.assertEquals
@@ -104,5 +109,42 @@ class ZootopiaHomeAndStudyLayoutTest {
         compose.onNodeWithText("内嵌舞台").assertIsDisplayed()
         compose.onNodeWithTag("study-tile-${group.type}-${group.groupNumber}-5").assertIsDisplayed().performClick()
         assertEquals(5, selectedIdx)
+    }
+
+    @Test
+    fun focusedReadingStageAllowsSwitchingStepsAndNextBeforeReading() {
+        val items = listOf(
+            ReadingStageItem("char", "主字", "认单字", ReadingTarget("t-1", "character", "春"), 0, 3),
+            ReadingStageItem("word-1", "词1", "读词语", ReadingTarget("t-1", "word", "春天", wordText = "春天"), 0, 1),
+            ReadingStageItem("sent-1", "句子", "读句子", ReadingTarget("t-1", "sentence", "春天来了", sentenceText = "春天来了"), 0, 1)
+        )
+        compose.setContent {
+            LemonLiteracyTheme {
+                FocusedReadingStagePanel(
+                    characterWord = "春",
+                    items = items,
+                    embedded = true,
+                    onPointRead = { _, _, _ -> },
+                    onStopPlayback = {},
+                    onCorrectReadings = { _, inc -> inc },
+                    onParentPass = { Result.success(Unit) },
+                    onEvaluateAudio = { _, _, _ ->
+                        CloudReadingEvaluationResult(
+                            decision = CloudReadingDecision.PASS,
+                            wrongCharacterIndexes = emptySet(),
+                            recheckSegments = emptyList(),
+                            userMessage = "读对啦"
+                        )
+                    }
+                )
+            }
+        }
+
+        // 未开始朗读时，直接点击「下一项 →」可切到「词1」；再点顶部「句子」可直接切换。
+        compose.onNodeWithText("春").assertIsDisplayed()
+        compose.onNodeWithText("下一项 →").assertIsDisplayed().performClick()
+        compose.onNodeWithText("春天").assertIsDisplayed()
+        compose.onNodeWithText("句子").assertIsDisplayed().performClick()
+        compose.onNodeWithText("春天来了").assertIsDisplayed()
     }
 }

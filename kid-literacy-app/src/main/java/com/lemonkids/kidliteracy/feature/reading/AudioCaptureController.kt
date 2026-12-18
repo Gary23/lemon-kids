@@ -29,7 +29,7 @@ enum class AutoStopReason {
 
 data class AutoVadConfig(
     val silenceAfterSpeechMs: Int,
-    val noSpeechTimeoutMs: Int = 9_000,
+    val noSpeechTimeoutMs: Int = 10_000,
     val maxDurationMs: Int,
     val leadInDiscardMs: Int = 120,
     val manualStopTrimTailMs: Int = 60,
@@ -69,7 +69,7 @@ data class VadFrameEvent(
  * 纯 JVM 可测的端侧轻量 VAD（40ms 帧驱动）：
  * - 开头跳过 leadInDiscardMs 过滤点击“开始”瞬间的触屏震动；
  * - 动态跟踪底噪，连续 2 帧（80ms）超过人声门限即判定已开口；
- * - 说完后连续静音达到题型阈值自动停麦；未开口达 9.0s 自动超时结束。
+ * - 说完后连续静音达到题型阈值自动停麦；未开口达 10.0s 自动超时结束。
  */
 class SpeechEndDetector(val config: AutoVadConfig) {
     var elapsedMs: Int = 0
