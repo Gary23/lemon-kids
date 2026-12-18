@@ -2,6 +2,7 @@ package com.lemonkids.parent.feature.profile
 
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
@@ -51,6 +52,9 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.background
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.foundation.text.KeyboardOptions
@@ -72,6 +76,8 @@ fun RewardManageScreen(
     var editorOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Reward?>(null) }
     var confirmStop by remember { mutableStateOf<Reward?>(null) }
+    val clipboardManager = LocalClipboardManager.current
+    val context = LocalContext.current
 
     Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(Modifier.fillMaxSize()) {
@@ -138,6 +144,10 @@ fun RewardManageScreen(
                             onToggle = {
                                 if (reward.isActive) confirmStop = reward
                                 else viewModel.setActive(reward, true)
+                            },
+                            onCopyLink = { url ->
+                                clipboardManager.setText(AnnotatedString(url))
+                                Toast.makeText(context, "已复制商品链接", Toast.LENGTH_SHORT).show()
                             }
                         )
                     }
@@ -160,6 +170,10 @@ fun RewardManageScreen(
             onRetryImage = { editing?.let(viewModel::retryImage) },
             onSelectImage = viewModel::selectImage,
             onRemoveImage = viewModel::removeImage,
+            onCopyLink = { url ->
+                clipboardManager.setText(AnnotatedString(url))
+                Toast.makeText(context, "已复制商品链接", Toast.LENGTH_SHORT).show()
+            },
             onDismiss = { if (!state.isBusy) { editorOpen = false; viewModel.clearError() } },
             onSave = { draft ->
                 viewModel.save(draft, editing) { editorOpen = false; editing = null }
@@ -188,7 +202,7 @@ fun RewardManageScreen(
 @Composable
 private fun RewardRow(
     reward: Reward, imageUrl: String?, imageError: Boolean, onRetryImage: () -> Unit,
-    busy: Boolean, onEdit: () -> Unit, onToggle: () -> Unit
+    busy: Boolean, onEdit: () -> Unit, onToggle: () -> Unit, onCopyLink: (String) -> Unit
 ) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -201,6 +215,20 @@ private fun RewardRow(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (reward.isLinkReward) {
+                        Spacer(Modifier.height(4.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer
+                        ) {
+                            Text(
+                                text = "来源：${platformDisplayLabel(reward.sourcePlatform).ifBlank { "商品链接" }}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
                 }
                 if (reward.isFeatured) Text("大心愿", color = MaterialTheme.colorScheme.primary)
             }
@@ -208,6 +236,9 @@ private fun RewardRow(
                 Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
             }
             Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                reward.productUrl?.takeIf { it.isNotBlank() }?.let { url ->
+                    TextButton(enabled = !busy, onClick = { onCopyLink(url) }) { Text("复制链接") }
+                }
                 TextButton(enabled = !busy, onClick = onEdit) { Text("编辑") }
                 TextButton(enabled = !busy, onClick = onToggle) {
                     Text(if (reward.isActive) "停用" else "启用")
@@ -250,6 +281,7 @@ private fun RewardEditorDialog(
     onRetryImage: () -> Unit,
     onSelectImage: (Uri) -> Unit,
     onRemoveImage: () -> Unit,
+    onCopyLink: (String) -> Unit,
     onDismiss: () -> Unit,
     onSave: (RewardDraft) -> Unit
 ) {
@@ -258,6 +290,10 @@ private fun RewardEditorDialog(
     var repeatable by remember(editing?.id) { mutableStateOf(editing?.repeatable ?: true) }
     var description by remember(editing?.id) { mutableStateOf(editing?.description.orEmpty()) }
     var featured by remember(editing?.id) { mutableStateOf(editing?.isFeatured ?: false) }
+    var linkInput by remember(editing?.id) { mutableStateOf(editing?.productUrl.orEmpty()) }
+    var savedProductUrl by remember(editing?.id) { mutableStateOf(editing?.productUrl.orEmpty()) }
+    var savedSourcePlatform by remember(editing?.id) { mutableStateOf(editing?.sourcePlatform) }
+    var localLinkError by remember(editing?.id) { mutableStateOf<String?>(null) }
     var imageLoadFailed by remember(imageUrl) { mutableStateOf(false) }
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         uri?.let(onSelectImage)
@@ -268,6 +304,71 @@ private fun RewardEditorDialog(
         title = { Text(if (editing == null) "新增奖励" else "编辑奖励") },
         text = {
             Column(Modifier.heightIn(max = 520.dp).verticalScroll(rememberScrollState())) {
+                OutlinedTextField(
+                    value = linkInput,
+                    onValueChange = {
+                        linkInput = it
+                        localLinkError = null
+                    },
+                    label = { Text("商品链接（可选 · 拼多多 / 抖音 / 淘宝）") },
+                    placeholder = { Text("粘贴商品链接或分享文案，仅家长端留存回看") },
+                    maxLines = 3,
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (linkInput.isNotBlank() || savedProductUrl.isNotBlank()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (linkInput.isNotBlank()) {
+                            TextButton(
+                                enabled = !busy,
+                                onClick = {
+                                    when (val parsed = parseProductShareInput(linkInput)) {
+                                        is ProductShareParseResult.Success -> {
+                                            linkInput = parsed.url
+                                            savedProductUrl = parsed.url
+                                            savedSourcePlatform = parsed.platform
+                                            localLinkError = null
+                                            onCopyLink(parsed.url)
+                                        }
+                                        is ProductShareParseResult.Error -> {
+                                            localLinkError = parsed.message
+                                        }
+                                    }
+                                }
+                            ) { Text("复制链接") }
+                        }
+                        TextButton(
+                            enabled = !busy,
+                            onClick = {
+                                linkInput = ""
+                                savedProductUrl = ""
+                                savedSourcePlatform = null
+                                localLinkError = null
+                            }
+                        ) { Text("清空链接") }
+                    }
+                }
+                localLinkError?.let {
+                    Text(
+                        it,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                }
+                if (savedProductUrl.isNotBlank() && localLinkError == null) {
+                    Text(
+                        "来源：${platformDisplayLabel(savedSourcePlatform).ifBlank { "商品链接" }} · 原链接仅家长端保留",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
                     value = title, onValueChange = { title = it }, label = { Text("奖励名称") },
                     singleLine = true, enabled = !busy, modifier = Modifier.fillMaxWidth()
@@ -343,7 +444,35 @@ private fun RewardEditorDialog(
         },
         confirmButton = {
             TextButton(enabled = !busy && !isPreparingImage, onClick = {
-                onSave(RewardDraft(title, cost, repeatable, description, featured))
+                val trimmedInput = linkInput.trim()
+                if (trimmedInput.isEmpty()) {
+                    onSave(RewardDraft(title, cost, repeatable, description, featured, "", null))
+                } else if (trimmedInput == savedProductUrl) {
+                    onSave(RewardDraft(title, cost, repeatable, description, featured, savedProductUrl, savedSourcePlatform))
+                } else {
+                    when (val parsed = parseProductShareInput(trimmedInput)) {
+                        is ProductShareParseResult.Success -> {
+                            linkInput = parsed.url
+                            savedProductUrl = parsed.url
+                            savedSourcePlatform = parsed.platform
+                            localLinkError = null
+                            onSave(
+                                RewardDraft(
+                                    title = title,
+                                    cost = cost,
+                                    repeatable = repeatable,
+                                    description = description,
+                                    isFeatured = featured,
+                                    productUrl = parsed.url,
+                                    sourcePlatform = parsed.platform
+                                )
+                            )
+                        }
+                        is ProductShareParseResult.Error -> {
+                            localLinkError = parsed.message
+                        }
+                    }
+                }
             }) {
                 if (busy) CircularProgressIndicator(Modifier.height(18.dp)) else Text("保存")
             }

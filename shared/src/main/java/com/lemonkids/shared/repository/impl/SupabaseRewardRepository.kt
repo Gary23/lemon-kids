@@ -9,6 +9,7 @@ import com.lemonkids.shared.model.PointRecord
 import com.lemonkids.shared.model.Reward
 import com.lemonkids.shared.model.RewardRedemption
 import com.lemonkids.shared.model.RewardSnapshot
+import com.lemonkids.shared.model.RewardSourcePlatforms
 import com.lemonkids.shared.model.User
 import com.lemonkids.shared.model.UserRole
 import com.lemonkids.shared.repository.RewardRepository
@@ -46,7 +47,9 @@ private data class RewardCreate(
     val description: String?,
     @SerialName("cover_key") val coverKey: String,
     @SerialName("image_path") val imagePath: String?,
-    @SerialName("is_featured") val isFeatured: Boolean
+    @SerialName("is_featured") val isFeatured: Boolean,
+    @SerialName("product_url") val productUrl: String?,
+    @SerialName("source_platform") val sourcePlatform: String?
 )
 
 @Serializable
@@ -57,7 +60,9 @@ private data class RewardUpdate(
     val description: String?,
     @SerialName("cover_key") val coverKey: String,
     @SerialName("image_path") val imagePath: String?,
-    @SerialName("is_featured") val isFeatured: Boolean
+    @SerialName("is_featured") val isFeatured: Boolean,
+    @SerialName("product_url") val productUrl: String?,
+    @SerialName("source_platform") val sourcePlatform: String?
 )
 
 @Serializable
@@ -96,6 +101,8 @@ class SupabaseRewardRepository @Inject constructor(
 
     override suspend fun createReward(reward: Reward): Result<String> = runCatching {
         require(reward.familyId.isNotBlank()) { "家庭信息不能为空" }
+        val normalizedUrl = RewardSourcePlatforms.normalizeUrl(reward.productUrl)
+        val normalizedPlatform = RewardSourcePlatforms.normalizePlatform(normalizedUrl, reward.sourcePlatform)
         postgrest.from("rewards").insert(
             RewardCreate(
                 familyId = reward.familyId,
@@ -106,13 +113,17 @@ class SupabaseRewardRepository @Inject constructor(
                 description = reward.description?.trim()?.takeIf { it.isNotEmpty() },
                 coverKey = reward.coverKey,
                 imagePath = reward.imagePath?.also { validateImagePath(reward.familyId, it) },
-                isFeatured = reward.isFeatured
+                isFeatured = reward.isFeatured,
+                productUrl = normalizedUrl,
+                sourcePlatform = normalizedPlatform
             )
         ) { select() }.decodeSingle<Reward>().id
     }
 
     override suspend fun updateReward(reward: Reward): Result<Unit> = runCatching {
         require(reward.id.isNotBlank() && reward.familyId.isNotBlank()) { "奖励或家庭信息不能为空" }
+        val normalizedUrl = RewardSourcePlatforms.normalizeUrl(reward.productUrl)
+        val normalizedPlatform = RewardSourcePlatforms.normalizePlatform(normalizedUrl, reward.sourcePlatform)
         postgrest.from("rewards").update(
             RewardUpdate(
                 title = reward.title.trim(),
@@ -121,7 +132,9 @@ class SupabaseRewardRepository @Inject constructor(
                 description = reward.description?.trim()?.takeIf { it.isNotEmpty() },
                 coverKey = reward.coverKey,
                 imagePath = reward.imagePath?.also { validateImagePath(reward.familyId, it) },
-                isFeatured = reward.isFeatured
+                isFeatured = reward.isFeatured,
+                productUrl = normalizedUrl,
+                sourcePlatform = normalizedPlatform
             )
         ) {
             filter { eq("id", reward.id); eq("family_id", reward.familyId) }

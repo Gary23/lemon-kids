@@ -7,6 +7,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lemonkids.shared.model.Reward
+import com.lemonkids.shared.model.RewardSourcePlatforms
 import com.lemonkids.shared.model.UserRole
 import com.lemonkids.shared.repository.AuthRepository
 import com.lemonkids.shared.repository.RewardRepository
@@ -23,12 +24,17 @@ data class RewardDraft(
     val cost: String,
     val repeatable: Boolean,
     val description: String,
-    val isFeatured: Boolean
+    val isFeatured: Boolean,
+    val productUrl: String = "",
+    val sourcePlatform: String? = null
 )
 
 internal fun validateRewardDraft(draft: RewardDraft): String? = when {
     draft.title.isBlank() -> "请输入奖励名称"
     draft.cost.toIntOrNull()?.let { it > 0 } != true -> "积分价格必须是正整数"
+    draft.productUrl.isNotBlank() -> runCatching {
+        RewardSourcePlatforms.normalizeUrl(draft.productUrl)
+    }.exceptionOrNull()?.message
     else -> null
 }
 
@@ -188,6 +194,13 @@ class RewardManageViewModel @Inject constructor(
             return
         }
         val confirmedFamilyId = familyId ?: return
+        val normalizedProductUrl = runCatching {
+            RewardSourcePlatforms.normalizeUrl(draft.productUrl)
+        }.getOrElse { error ->
+            _uiState.value = _uiState.value.copy(errorMessage = error.message ?: "商品链接格式无效")
+            return
+        }
+        val normalizedPlatform = RewardSourcePlatforms.normalizePlatform(normalizedProductUrl, draft.sourcePlatform)
         val reward = Reward(
             id = editing?.id.orEmpty(),
             familyId = confirmedFamilyId,
@@ -198,7 +211,9 @@ class RewardManageViewModel @Inject constructor(
             description = draft.description.trim().takeIf { it.isNotEmpty() },
             coverKey = editing?.coverKey ?: "gift",
             isFeatured = draft.isFeatured,
-            imagePath = if (_uiState.value.removeImage) null else editing?.imagePath
+            imagePath = if (_uiState.value.removeImage) null else editing?.imagePath,
+            productUrl = normalizedProductUrl,
+            sourcePlatform = normalizedPlatform
         )
         val selectedBytes = _uiState.value.selectedImageBytes
         val oldPath = editing?.imagePath
