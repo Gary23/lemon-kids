@@ -261,14 +261,50 @@ class RewardManageViewModel @Inject constructor(
         if (_uiState.value.isBusy) return
         _uiState.value = _uiState.value.copy(operatingRewardId = reward.id, errorMessage = null)
         viewModelScope.launch {
-            rewardRepository.setRewardActive(reward.id, familyId, active).fold(
-                onSuccess = { load(showLoading = false) },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(errorMessage = saveError(error))
-                }
-            )
-            _uiState.value = _uiState.value.copy(operatingRewardId = null)
+            try {
+                rewardRepository.setRewardActive(reward.id, familyId, active).fold(
+                    onSuccess = { load(showLoading = false) },
+                    onFailure = { error ->
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        _uiState.value = _uiState.value.copy(errorMessage = saveError(error))
+                    }
+                )
+            } finally {
+                _uiState.value = _uiState.value.copy(operatingRewardId = null)
+            }
         }
+    }
+
+    fun delete(reward: Reward) {
+        val familyId = _uiState.value.familyId ?: return
+        if (_uiState.value.isBusy) return
+        _uiState.value = _uiState.value.copy(operatingRewardId = reward.id, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                rewardRepository.deleteReward(reward.id, familyId).fold(
+                    onSuccess = { deletedImagePath ->
+                        if (!deletedImagePath.isNullOrBlank()) {
+                            rewardRepository.deleteRewardImage(familyId, deletedImagePath).onFailure {
+                                rememberCleanup(deletedImagePath)
+                                Log.w("RewardManage", "已删除奖励图片清理失败：$deletedImagePath", it)
+                            }
+                        }
+                        load(showLoading = false)
+                    },
+                    onFailure = { error ->
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        _uiState.value = _uiState.value.copy(errorMessage = deleteError(error))
+                    }
+                )
+            } finally {
+                _uiState.value = _uiState.value.copy(operatingRewardId = null)
+            }
+        }
+    }
+
+    private fun deleteError(error: Throwable): String {
+        val detail = error.message?.takeIf { it.isNotBlank() } ?: "请检查网络后重试"
+        return "删除奖励失败：$detail"
     }
 
     private fun saveError(error: Throwable): String {

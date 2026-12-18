@@ -10,6 +10,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,6 +28,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
@@ -76,6 +79,7 @@ fun RewardManageScreen(
     var editorOpen by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<Reward?>(null) }
     var confirmStop by remember { mutableStateOf<Reward?>(null) }
+    var confirmDelete by remember { mutableStateOf<Reward?>(null) }
     val clipboardManager = LocalClipboardManager.current
     val context = LocalContext.current
 
@@ -145,6 +149,7 @@ fun RewardManageScreen(
                                 if (reward.isActive) confirmStop = reward
                                 else viewModel.setActive(reward, true)
                             },
+                            onDelete = { confirmDelete = reward },
                             onCopyLink = { url ->
                                 clipboardManager.setText(AnnotatedString(url))
                                 Toast.makeText(context, "已复制商品链接", Toast.LENGTH_SHORT).show()
@@ -197,12 +202,36 @@ fun RewardManageScreen(
             }
         )
     }
+
+    confirmDelete?.let { reward ->
+        AlertDialog(
+            onDismissRequest = { if (!state.isBusy) confirmDelete = null },
+            title = { Text("删除奖励") },
+            text = {
+                Text("删除「${reward.title}」后，家长端与孩子端心愿橱窗都将不再显示；孩子已兑换的记录、使用与取消退星不受影响。删除后无法恢复。")
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !state.isBusy,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    onClick = {
+                        confirmDelete = null
+                        viewModel.delete(reward)
+                    }
+                ) { Text("删除") }
+            },
+            dismissButton = {
+                TextButton(enabled = !state.isBusy, onClick = { confirmDelete = null }) { Text("取消") }
+            }
+        )
+    }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RewardRow(
     reward: Reward, imageUrl: String?, imageError: Boolean, onRetryImage: () -> Unit,
-    busy: Boolean, onEdit: () -> Unit, onToggle: () -> Unit, onCopyLink: (String) -> Unit
+    busy: Boolean, onEdit: () -> Unit, onToggle: () -> Unit, onDelete: () -> Unit, onCopyLink: (String) -> Unit
 ) {
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.fillMaxWidth().padding(14.dp)) {
@@ -235,7 +264,7 @@ private fun RewardRow(
             reward.description?.takeIf { it.isNotBlank() }?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp))
             }
-            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+            FlowRow(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
                 reward.productUrl?.takeIf { it.isNotBlank() }?.let { url ->
                     TextButton(enabled = !busy, onClick = { onCopyLink(url) }) { Text("复制链接") }
                 }
@@ -243,6 +272,11 @@ private fun RewardRow(
                 TextButton(enabled = !busy, onClick = onToggle) {
                     Text(if (reward.isActive) "停用" else "启用")
                 }
+                TextButton(
+                    enabled = !busy,
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    onClick = onDelete
+                ) { Text("删除") }
             }
         }
     }

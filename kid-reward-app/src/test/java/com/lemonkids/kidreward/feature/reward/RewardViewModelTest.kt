@@ -83,7 +83,7 @@ class RewardViewModelTest {
         override suspend fun deleteRewardImage(familyId: String, imagePath: String): Result<Unit> = error("unused")
         override suspend fun createRewardImageUrl(familyId: String, imagePath: String): Result<String> = error("unused")
         override suspend fun setRewardActive(rewardId: String, familyId: String, active: Boolean): Result<Unit> = error("unused")
-        override suspend fun deleteReward(rewardId: String): Result<Unit> = error("unused")
+        override suspend fun deleteReward(rewardId: String, familyId: String): Result<String?> = error("unused")
         override suspend fun getChildPointsSummary(childId: String): Result<ChildPointsSummary> = error("unused")
         override suspend fun adjustChildPoints(childId: String, amount: Int, reason: String?): Result<PointAdjustmentResult> = error("unused")
         override suspend fun redeemReward(rewardId: String, childId: String, requestId: String): Result<Unit> = error("unused")
