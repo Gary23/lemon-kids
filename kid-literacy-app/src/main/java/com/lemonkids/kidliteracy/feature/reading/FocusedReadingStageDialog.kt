@@ -31,6 +31,7 @@ import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -181,9 +182,9 @@ internal fun FocusedReadingStageDialog(
 /**
  * 疯狂动物城主题单层闯关式朗读舞台（适配千问音频评测，支持页面内嵌与弹窗双模式）：
  * - 左右分栏「今日认字」右侧直接内嵌，按 主字 → 词1 → 词2 → … → 句 顺序闯关；
- * - 顶栏单行展示步骤胶囊与 ZPD 黄金警徽（点亮时播放旋转弹跳与金色光环动画）；
- * - 焦点大字卡下方配 3D 朱迪&尼克伴读气泡 + 朱迪胡萝卜录音笔；
- * - 未读过禁止往后切换，读过（哪怕读错）即解锁「下一项 →」；
+ * - 顶栏单行展示大号步骤胶囊与 ZPD 黄金警徽（点亮时播放旋转弹跳与金色光环动画）；
+ * - 焦点大字卡下方配放大 1.5 倍的 3D 朱迪&尼克 + 伴读气泡 + 朱迪胡萝卜录音笔/声波区；
+ * - 顶部字/词/句胶囊与底部「下一项 →」随时可自由切换；一字完成自动切换下个字时自动开麦监听；
  * - 最后一关完成时若有未满星项，弹出二次确认支持“回去重读”或“确认通过”。
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -192,16 +193,19 @@ internal fun FocusedReadingStagePanel(
     characterWord: String,
     items: List<ReadingStageItem>,
     embedded: Boolean = true,
+    autoStartListening: Boolean = false,
+    onAutoStartConsumed: () -> Unit = {},
     onDismiss: () -> Unit = {},
     onCharacterAllDone: (() -> Unit)? = null,
     onPointRead: (ReadingTarget, Char, Int) -> Unit,
     onStopPlayback: () -> Unit,
     onCorrectReadings: (ReadingTarget, Int) -> Int,
     onParentPass: suspend () -> Result<Unit>,
+    onEvaluateAudio: (suspend (ReadingTarget, ByteArray, Int) -> CloudReadingEvaluationResult)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val evaluationViewModel: ReadingEvaluationViewModel = hiltViewModel()
+    val evaluationViewModel: ReadingEvaluationViewModel? = if (onEvaluateAudio == null) hiltViewModel() else null
     val scope = rememberCoroutineScope()
     val mainHandler = remember { Handler(Looper.getMainLooper()) }
     val scale = LocalGardenLayoutScale.current
@@ -304,7 +308,11 @@ internal fun FocusedReadingStagePanel(
                 return@launch
             }
 
-            val result = evaluationViewModel.evaluateReadingAudio(
+            val result = onEvaluateAudio?.invoke(
+                item.target,
+                trimmed.wavBytes,
+                trimmed.trimmedDurationMs
+            ) ?: evaluationViewModel!!.evaluateReadingAudio(
                 target = item.target,
                 wavBytes = trimmed.wavBytes,
                 audioDurationMs = trimmed.trimmedDurationMs
@@ -458,6 +466,16 @@ internal fun FocusedReadingStagePanel(
         }
     }
 
+    LaunchedEffect(characterWord) {
+        if (autoStartListening) {
+            delay(260L)
+            onAutoStartConsumed()
+            if (!stageState.currentItem.isCompleted && phase == FocusedStagePhase.READY) {
+                startRecordingForCurrent(false)
+            }
+        }
+    }
+
     fun switchToIndex(targetIndex: Int) {
         if (!stageState.canJumpTo(targetIndex) || targetIndex == stageState.currentIndex) return
         onStopPlayback()
@@ -523,7 +541,7 @@ internal fun FocusedReadingStagePanel(
         border = BorderStroke(2.5.dp, Color.White.copy(alpha = 0.92f)),
         shadowElevation = if (embedded) 0.dp else 18.dp
     ) {
-        Box(modifier = Modifier.fillMaxSize()) {
+        Box(modifier = if (embedded) Modifier.fillMaxSize() else Modifier.fillMaxWidth()) {
             ZootopiaPawWatermark(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
@@ -532,15 +550,16 @@ internal fun FocusedReadingStagePanel(
             )
             Column(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .then(if (!embedded) Modifier.verticalScroll(rememberScrollState()) else Modifier)
-                    .padding(horizontal = 20.dp, vertical = 15.dp),
+                    .then(if (embedded) Modifier.fillMaxSize() else Modifier.fillMaxWidth().verticalScroll(rememberScrollState()))
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(11.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // 1. 顶部单行：左侧步骤胶囊 + 右侧 ZPD 黄金警徽（去掉「第 x 关」徽章避免三徽换行）
+                // 1. 顶部单行：左侧大号步骤胶囊 + 右侧放大 ZPD 黄金警徽
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 58.dp * scale),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -548,7 +567,7 @@ internal fun FocusedReadingStagePanel(
                         modifier = Modifier
                             .weight(1f)
                             .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         stageState.items.forEachIndexed { index, item ->
@@ -561,20 +580,20 @@ internal fun FocusedReadingStagePanel(
                                 isCurrent -> Color(0xFF1E5EC9)
                                 isDone -> LeafLight
                                 hasIssue -> Color(0xFFFFF4E0)
-                                else -> Color(0xFFF2F6FC).copy(alpha = 0.92f)
+                                else -> Color(0xFFF2F6FC).copy(alpha = 0.96f)
                             }
                             val borderColor = when {
                                 isCurrent && isDone -> Color(0xFF1F8A2E)
                                 isCurrent -> Color.White
                                 isDone -> Leaf
                                 hasIssue -> Color(0xFFF4A926)
-                                else -> Color(0xFFD8E4F2)
+                                else -> Color(0xFFD0DFF0)
                             }
                             val textColor = when {
                                 isCurrent -> Color.White
                                 isDone -> Color(0xFF1E842D)
                                 hasIssue -> Color(0xFFB36800)
-                                else -> Color(0xFF7B91B0)
+                                else -> Color(0xFF4F698D)
                             }
                             val prefix = when {
                                 isDone -> "✓ "
@@ -583,19 +602,19 @@ internal fun FocusedReadingStagePanel(
                             }
                             Surface(
                                 modifier = Modifier
-                                    .alpha(if (stageState.canJumpTo(index)) 1f else 0.48f)
                                     .clip(RoundedCornerShape(50))
                                     .clickable(enabled = unlocked) { switchToIndex(index) },
                                 shape = RoundedCornerShape(50),
                                 color = bgColor,
-                                border = BorderStroke(1.5.dp, borderColor)
+                                border = BorderStroke(2.dp, borderColor),
+                                shadowElevation = if (isCurrent) 4.dp else 0.dp
                             ) {
                                 Text(
                                     text = "$prefix${item.stepLabel}",
                                     color = textColor,
-                                    fontSize = 13.sp,
+                                    fontSize = 16.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
                                 )
                             }
                         }
@@ -652,48 +671,98 @@ internal fun FocusedReadingStagePanel(
                     animationSpec = tween(220),
                     label = "focus-card-border"
                 )
-                Surface(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .then(if (embedded) Modifier.weight(1f).heightIn(min = 148.dp * scale) else Modifier.heightIn(min = 152.dp * scale))
-                        .graphicsLayer {
-                            translationX = cardSlideX.value + cardShakeX.value
-                            scaleX = cardPulseScale.value
-                            scaleY = cardPulseScale.value
-                        },
-                    shape = RoundedCornerShape(24.dp),
-                    color = cardBg,
-                    border = BorderStroke(2.5.dp, cardBorder)
+                        .then(if (embedded) Modifier.weight(1f) else Modifier),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Top
                 ) {
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 132.dp * scale, max = 228.dp * scale)
+                            .graphicsLayer {
+                                translationX = cardSlideX.value + cardShakeX.value
+                                scaleX = cardPulseScale.value
+                                scaleY = cardPulseScale.value
+                            },
+                        shape = RoundedCornerShape(24.dp),
+                        color = cardBg,
+                        border = BorderStroke(2.5.dp, cardBorder)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 132.dp * scale, max = 228.dp * scale)
+                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            StageFocusCharacterText(
+                                text = currentItem.target.displayText,
+                                targetType = currentItem.target.targetType,
+                                wrongIndexes = if (phase == FocusedStagePhase.WRONG_RETRY || (phase == FocusedStagePhase.READY && currentItem.hasWrong)) {
+                                    currentItem.lastWrongIndexes
+                                } else {
+                                    emptySet()
+                                },
+                                pointReadIndex = pointReadCharIndex,
+                                onPressChanged = { isContentPressed = it },
+                                onLongPress = ::handlePointRead
+                            )
+                            Text(
+                                text = "🐾 长按汉字听读音",
+                                color = Color(0xFF7D93B2),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.align(Alignment.BottomEnd)
+                            )
+                        }
+                    }
+
+                    // 主字卡正下方居中：放大后的胡萝卜录音笔 / 实时朗读声波 / 状态动效
                     Box(
                         modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                            .fillMaxWidth()
+                            .then(if (embedded) Modifier.weight(1f) else Modifier.padding(vertical = 12.dp * scale))
+                            .padding(top = 8.dp * scale),
                         contentAlignment = Alignment.Center
                     ) {
-                        StageFocusCharacterText(
-                            text = currentItem.target.displayText,
-                            targetType = currentItem.target.targetType,
-                            wrongIndexes = if (phase == FocusedStagePhase.WRONG_RETRY || (phase == FocusedStagePhase.READY && currentItem.hasWrong)) {
-                                currentItem.lastWrongIndexes
-                            } else {
-                                emptySet()
-                            },
-                            pointReadIndex = pointReadCharIndex,
-                            onPressChanged = { isContentPressed = it },
-                            onLongPress = ::handlePointRead
-                        )
-                        Text(
-                            text = "🐾 长按汉字听读音",
-                            color = Color(0xFF7D93B2),
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.align(Alignment.BottomEnd)
-                        )
+                        when (phase) {
+                            FocusedStagePhase.READY -> StageIdleCarrotPen(
+                                onClick = { if (!isBusy) startRecordingForCurrent(true) }
+                            )
+                            FocusedStagePhase.RECORDING -> StageLiveVoiceWave(
+                                speechDetected = speechDetected,
+                                amplitude = liveAmplitude
+                            )
+                            FocusedStagePhase.EVALUATING -> StageThinkingOrbit()
+                            FocusedStagePhase.STAR_CELEBRATE,
+                            FocusedStagePhase.ROUND_COMPLETE -> ZpdPoliceBadgeIcon(
+                                lit = true,
+                                justLit = true,
+                                size = 86.dp
+                            )
+                            FocusedStagePhase.ALL_DONE -> StageBigStarBurst("🎉")
+                            FocusedStagePhase.NEUTRAL_RETRY -> StageStatusCircle(
+                                glyph = "🔊",
+                                topColor = Color(0xFFFFD36B),
+                                bottomColor = Color(0xFFF4A926),
+                                circleSize = 98.dp,
+                                glyphSize = 42.sp
+                            )
+                            FocusedStagePhase.WRONG_RETRY -> StageStatusCircle(
+                                glyph = "💡",
+                                topColor = Color(0xFFFF8B7E),
+                                bottomColor = Color(0xFFFF615C),
+                                circleSize = 98.dp,
+                                glyphSize = 42.sp
+                            )
+                        }
                     }
                 }
 
-                // 3. 3D 朱迪 & 尼克伴读对话气泡 + 右侧朱迪胡萝卜录音笔/实时声波
+                // 3. 3D 朱迪 & 尼克伴读对话气泡（移除右侧波浪后气泡更舒展）
                 val effectiveMessage = statusMessage.ifBlank {
                     if (currentItem.isCompleted) {
                         "太棒啦！这一关的黄金警徽已经全部点亮啦！"
@@ -714,7 +783,7 @@ internal fun FocusedReadingStagePanel(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 82.dp),
+                        .heightIn(min = 114.dp * scale),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -723,7 +792,7 @@ internal fun FocusedReadingStagePanel(
                         contentDescription = null,
                         contentScale = ContentScale.Fit,
                         modifier = Modifier
-                            .size(width = 86.dp * scale, height = 74.dp * scale)
+                            .size(width = 129.dp * scale, height = 111.dp * scale)
                             .graphicsLayer { translationY = duoFloatY }
                     )
                     Surface(
@@ -734,53 +803,22 @@ internal fun FocusedReadingStagePanel(
                         shadowElevation = 0.dp
                     ) {
                         Column(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
                                 text = "ZPD 伴读搭档 · 朱迪 & 尼克",
                                 color = Color(0xFF1665D8),
-                                fontSize = 11.sp,
+                                fontSize = 14.sp,
                                 fontWeight = FontWeight.ExtraBold
                             )
                             Text(
                                 text = effectiveMessage,
                                 color = messageColor,
-                                fontSize = 14.sp,
+                                fontSize = 17.sp,
+                                lineHeight = 23.sp,
                                 fontWeight = FontWeight.ExtraBold,
-                                maxLines = 2
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier.size(72.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        when (phase) {
-                            FocusedStagePhase.READY -> StageIdleCarrotPen(
-                                onClick = { if (!isBusy) startRecordingForCurrent(true) }
-                            )
-                            FocusedStagePhase.RECORDING -> StageLiveVoiceWave(
-                                speechDetected = speechDetected,
-                                amplitude = liveAmplitude
-                            )
-                            FocusedStagePhase.EVALUATING -> StageThinkingOrbit()
-                            FocusedStagePhase.STAR_CELEBRATE,
-                            FocusedStagePhase.ROUND_COMPLETE -> ZpdPoliceBadgeIcon(
-                                lit = true,
-                                justLit = true,
-                                size = 46.dp
-                            )
-                            FocusedStagePhase.ALL_DONE -> StageBigStarBurst("🎉")
-                            FocusedStagePhase.NEUTRAL_RETRY -> StageStatusCircle(
-                                glyph = "🔊",
-                                topColor = Color(0xFFFFD36B),
-                                bottomColor = Color(0xFFF4A926)
-                            )
-                            FocusedStagePhase.WRONG_RETRY -> StageStatusCircle(
-                                glyph = "💡",
-                                topColor = Color(0xFFFF8B7E),
-                                bottomColor = Color(0xFFFF615C)
+                                maxLines = 3
                             )
                         }
                     }
@@ -1092,16 +1130,6 @@ private fun StageFocusCharacterText(
     onPressChanged: (Boolean) -> Unit,
     onLongPress: (Char, Int) -> Unit
 ) {
-    val fontSize = when (targetType) {
-        "character" -> 82.sp
-        "word" -> 52.sp
-        else -> 34.sp
-    }
-    val lineHeight = when (targetType) {
-        "character" -> 92.sp
-        "word" -> 62.sp
-        else -> 46.sp
-    }
     val annotated = buildAnnotatedString {
         text.forEachIndexed { index, ch ->
             val isChinese = ch in '\u4E00'..'\u9FFF'
@@ -1124,36 +1152,53 @@ private fun StageFocusCharacterText(
         }
     }
 
-    Text(
-        text = annotated,
-        style = TextStyle(
-            fontSize = fontSize,
-            lineHeight = lineHeight,
-            fontWeight = FontWeight.ExtraBold,
-            letterSpacing = if (targetType == "character") 0.sp else 2.sp,
-            textAlign = TextAlign.Center
-        ),
-        onTextLayout = { layoutResult = it },
-        modifier = Modifier
-            .fillMaxWidth()
-            .pointerInput(text) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    val pressedIndex = charIndexAt(down.position)
-                    if (pressedIndex != null) onPressChanged(true)
-                    val longPressTimeout = viewConfiguration.longPressTimeoutMillis
-                    val upOrCancel = withTimeoutOrNull(longPressTimeout) {
-                        waitForUpOrCancellation()
+    BoxWithConstraints(
+        modifier = Modifier.fillMaxWidth(),
+        contentAlignment = Alignment.Center
+    ) {
+        val usableWidthDp = maxWidth.value.coerceAtLeast(180f)
+        val charCount = text.length.coerceAtLeast(1)
+        val fontSize = when (targetType) {
+            "character" -> 80.sp
+            "word" -> minOf(80f, (usableWidthDp * 0.90f) / charCount).coerceAtLeast(46f).sp
+            else -> minOf(44f, (usableWidthDp * 1.45f) / charCount.coerceAtMost(8)).coerceAtLeast(28f).sp
+        }
+        val lineHeight = when (targetType) {
+            "character" -> 88.sp
+            else -> (fontSize.value * 1.15f).sp
+        }
+
+        Text(
+            text = annotated,
+            style = TextStyle(
+                fontSize = fontSize,
+                lineHeight = lineHeight,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = if (targetType == "character") 0.sp else 2.sp,
+                textAlign = TextAlign.Center
+            ),
+            onTextLayout = { layoutResult = it },
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(text) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val pressedIndex = charIndexAt(down.position)
+                        if (pressedIndex != null) onPressChanged(true)
+                        val longPressTimeout = viewConfiguration.longPressTimeoutMillis
+                        val upOrCancel = withTimeoutOrNull(longPressTimeout) {
+                            waitForUpOrCancellation()
+                        }
+                        if (upOrCancel == null && pressedIndex != null) {
+                            val ch = text.getOrNull(pressedIndex)
+                            if (ch != null) onLongPress(ch, pressedIndex)
+                            waitForUpOrCancellation()
+                        }
+                        onPressChanged(false)
                     }
-                    if (upOrCancel == null && pressedIndex != null) {
-                        val ch = text.getOrNull(pressedIndex)
-                        if (ch != null) onLongPress(ch, pressedIndex)
-                        waitForUpOrCancellation()
-                    }
-                    onPressChanged(false)
                 }
-            }
-    )
+        )
+    }
 }
 
 @Composable
@@ -1161,32 +1206,32 @@ private fun StageIdleCarrotPen(onClick: () -> Unit) {
     val transition = rememberInfiniteTransition(label = "idle-carrot")
     val ringScale by transition.animateFloat(
         initialValue = 1.02f,
-        targetValue = 1.24f,
+        targetValue = 1.22f,
         animationSpec = infiniteRepeatable(tween(1_500, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "idle-carrot-ring"
     )
     Box(
         modifier = Modifier
-            .size(72.dp)
+            .size(144.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .size(62.dp)
+                .size(132.dp)
                 .graphicsLayer { scaleX = ringScale; scaleY = ringScale }
                 .background(Color(0xFFFF9D38).copy(alpha = 0.24f), CircleShape)
         )
         Surface(
-            modifier = Modifier.size(60.dp),
+            modifier = Modifier.size(118.dp),
             shape = CircleShape,
             color = Color(0xFFFFFDF5),
-            border = BorderStroke(2.5.dp, Color.White),
-            shadowElevation = 5.dp
+            border = BorderStroke(3.dp, Color.White),
+            shadowElevation = 6.dp
         ) {
             Box(contentAlignment = Alignment.Center) {
-                CarrotRecorderPenIcon(size = 46.dp)
+                CarrotRecorderPenIcon(size = 88.dp)
             }
         }
     }
@@ -1202,42 +1247,42 @@ private fun StageLiveVoiceWave(speechDetected: Boolean, amplitude: Float) {
     val idleTransition = rememberInfiniteTransition(label = "voice-idle")
     val idleScale by idleTransition.animateFloat(
         initialValue = 1.04f,
-        targetValue = 1.26f,
+        targetValue = 1.24f,
         animationSpec = infiniteRepeatable(tween(1_200, easing = FastOutSlowInEasing), RepeatMode.Reverse),
         label = "voice-idle-scale"
     )
-    val innerScale = if (speechDetected) 1.08f + smoothAmp * 0.42f else idleScale
-    val outerScale = if (speechDetected) 1.22f + smoothAmp * 0.62f else 1.0f
+    val innerScale = if (speechDetected) 1.08f + smoothAmp * 0.36f else idleScale
+    val outerScale = if (speechDetected) 1.20f + smoothAmp * 0.52f else 1.0f
     val weights = floatArrayOf(0.55f, 0.85f, 1.0f, 0.85f, 0.55f)
 
-    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Box(modifier = Modifier.size(68.dp), contentAlignment = Alignment.Center) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Box(modifier = Modifier.size(112.dp), contentAlignment = Alignment.Center) {
             if (speechDetected) {
                 Box(
                     modifier = Modifier
-                        .size(60.dp)
+                        .size(98.dp)
                         .graphicsLayer { scaleX = outerScale; scaleY = outerScale }
                         .background(Sky.copy(alpha = 0.13f), CircleShape)
                 )
             }
             Box(
                 modifier = Modifier
-                    .size(60.dp)
+                    .size(98.dp)
                     .graphicsLayer { scaleX = innerScale; scaleY = innerScale }
                     .background(Sky.copy(alpha = 0.24f), CircleShape)
             )
-            StageStatusCircle("🎙️", Color(0xFF52A2FE), Color(0xFF248AFF))
+            StageStatusCircle("🎙️", Color(0xFF52A2FE), Color(0xFF248AFF), circleSize = 92.dp, glyphSize = 40.sp)
         }
         Row(
-            modifier = Modifier.height(20.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            modifier = Modifier.height(38.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             repeat(5) { idx ->
-                val barHeight = (6f + smoothAmp * 14f * weights[idx]).dp
+                val barHeight = (12f + smoothAmp * 26f * weights[idx]).dp
                 Box(
                     modifier = Modifier
-                        .width(6.dp)
+                        .width(10.dp)
                         .height(barHeight)
                         .background(Sky, RoundedCornerShape(50))
                 )
@@ -1255,9 +1300,9 @@ private fun StageThinkingOrbit() {
         animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing)),
         label = "orbit-angle"
     )
-    Box(modifier = Modifier.size(76.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.size(116.dp), contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val stroke = Stroke(width = 5.dp.toPx(), cap = StrokeCap.Round)
+            val stroke = Stroke(width = 6.dp.toPx(), cap = StrokeCap.Round)
             drawArc(
                 color = Sky.copy(alpha = 0.16f),
                 startAngle = 0f,
@@ -1273,7 +1318,7 @@ private fun StageThinkingOrbit() {
                 style = stroke
             )
         }
-        StageStatusCircle("✨", Color(0xFF52A2FE), Color(0xFF248AFF))
+        StageStatusCircle("✨", Color(0xFF52A2FE), Color(0xFF248AFF), circleSize = 92.dp, glyphSize = 38.sp)
     }
 }
 
@@ -1288,7 +1333,7 @@ private fun StageBigStarBurst(glyph: String) {
     }
     Text(
         text = glyph,
-        fontSize = 62.sp,
+        fontSize = 76.sp,
         color = Color(0xFFFFC83D),
         modifier = Modifier.graphicsLayer {
             scaleX = burstScale.value
@@ -1298,14 +1343,20 @@ private fun StageBigStarBurst(glyph: String) {
 }
 
 @Composable
-private fun StageStatusCircle(glyph: String, topColor: Color, bottomColor: Color) {
+private fun StageStatusCircle(
+    glyph: String,
+    topColor: Color,
+    bottomColor: Color,
+    circleSize: androidx.compose.ui.unit.Dp = 58.dp,
+    glyphSize: androidx.compose.ui.unit.TextUnit = 25.sp
+) {
     Box(
         modifier = Modifier
-            .size(58.dp)
+            .size(circleSize)
             .background(Brush.verticalGradient(listOf(topColor, bottomColor)), CircleShape),
         contentAlignment = Alignment.Center
     ) {
-        Text(text = glyph, fontSize = 25.sp)
+        Text(text = glyph, fontSize = glyphSize)
     }
 }
 

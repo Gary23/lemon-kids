@@ -437,6 +437,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
     var recordingTarget by remember { mutableStateOf<ReadingTarget?>(null) }
     var pendingRecordingTarget by remember { mutableStateOf<ReadingTarget?>(null) }
     var selectedStudyCharacter by remember { mutableStateOf<SelectedStudyCharacter?>(null) }
+    var pendingAutoListenCharacterId by remember(userId) { mutableStateOf<String?>(null) }
     var showGenerateLiteracyTasksDialog by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     val homeViewModel: LiteracyHomeViewModel = hiltViewModel()
@@ -780,6 +781,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                     isTaskCharacterCompleted = ::isTaskCharacterCompleted,
                     knownLibraryCount = if (libraryState.hasLocalData) libraryState.characters.size else null,
                     onStartStudy = {
+                        pendingAutoListenCharacterId = null
                         selectedStudyCharacter = findNextUncompletedSelection(homeState.groups)
                         page = Page.STUDY
                     },
@@ -824,13 +826,18 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                             literacyAudioPlayer.stop()
                             tts.stop()
                             pendingSpeech = null
+                            pendingAutoListenCharacterId = null
                             page = Page.HOME
                         },
-                        onRefresh = { homeViewModel.load(userId) },
+                        onRefresh = {
+                            pendingAutoListenCharacterId = null
+                            homeViewModel.load(userId)
+                        },
                         onSelectCharacter = { group, index ->
                             literacyAudioPlayer.stop()
                             tts.stop()
                             pendingSpeech = null
+                            pendingAutoListenCharacterId = null
                             val characterId = if (group.isKnown) {
                                 group.recognizedCharacters.getOrNull(index)?.id
                             } else {
@@ -881,11 +888,18 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                                         characterWord = activeCard.word,
                                         items = stageItems,
                                         embedded = true,
+                                        autoStartListening = pendingAutoListenCharacterId == activeCard.literacyCharacterId,
+                                        onAutoStartConsumed = {
+                                            if (pendingAutoListenCharacterId == activeCard.literacyCharacterId) {
+                                                pendingAutoListenCharacterId = null
+                                            }
+                                        },
                                         onCharacterAllDone = {
                                             findNextUncompletedSelection(
                                                 groups = homeState.groups,
                                                 excludeId = activeCard.literacyCharacterId
                                             )?.let { next ->
+                                                pendingAutoListenCharacterId = next.characterId
                                                 selectedStudyCharacter = next
                                             }
                                         },
@@ -1645,9 +1659,9 @@ internal fun TodayReadingScreen(
             ) {
                 Column(
                     modifier = Modifier
-                        .width(214.dp * scale)
+                        .width(290.dp * scale)
                         .fillMaxHeight(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     StudyLeftNavRow(
                         completedChars = completedChars,
@@ -1708,9 +1722,9 @@ private fun StudyLeftNavRow(
             Text(
                 text = "← 首页",
                 color = Ink,
-                fontSize = 13.sp,
+                fontSize = 15.sp,
                 fontWeight = FontWeight.ExtraBold,
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
             )
         }
         Surface(
@@ -1723,25 +1737,25 @@ private fun StudyLeftNavRow(
             shadowElevation = 0.dp
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text("🏅", fontSize = 12.sp)
+                Text("🏅", fontSize = 14.sp)
                 Text(
                     text = "$completedChars/$totalChars",
                     color = Color(0xFF8A4F00),
-                    fontSize = 12.5.sp,
+                    fontSize = 14.5.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
                 if (isLoading) {
                     CircularProgressIndicator(
-                        modifier = Modifier.size(13.dp),
+                        modifier = Modifier.size(14.dp),
                         strokeWidth = 2.dp,
                         color = Color(0xFF8A4F00)
                     )
                 } else {
-                    Text("↻", color = Color(0xFF8A4F00), fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                    Text("↻", color = Color(0xFF8A4F00), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
                 }
             }
         }
@@ -1779,13 +1793,13 @@ private fun StudyCompactGroupCard(
         shadowElevation = 0.dp
     ) {
         Column(
-            modifier = Modifier.padding(7.dp),
-            verticalArrangement = Arrangement.spacedBy(5.dp)
+            modifier = Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             lesson.characters.chunked(4).forEachIndexed { rowIdx, rowChars ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     rowChars.forEachIndexed { colIdx, ch ->
                         val flatIdx = rowIdx * 4 + colIdx
@@ -1826,7 +1840,7 @@ private fun StudyCompactGroupCard(
                                 Text(
                                     text = ch,
                                     color = tileTextColor,
-                                    fontSize = 18.sp,
+                                    fontSize = 30.sp,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                             }

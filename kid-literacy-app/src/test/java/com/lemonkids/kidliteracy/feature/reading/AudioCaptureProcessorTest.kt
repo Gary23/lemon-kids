@@ -109,13 +109,13 @@ class AudioCaptureProcessorTest {
         }
         assertEquals(AutoStopReason.SPEECH_END, reason)
 
-        // 持续 4.5s 未开口不会提前超时，满 9.0s 未开口才触发 NO_SPEECH_TIMEOUT
+        // 持续 9.2s 未开口不会提前超时，满 10.0s 未开口才触发 NO_SPEECH_TIMEOUT
         val silentDetector = SpeechEndDetector(AutoVadConfig.forTargetType("character", skipLeadInTapNoise = true))
-        repeat(120) { // 4800ms
+        repeat(230) { // 9200ms < 10000ms
             assertEquals(null, silentDetector.processFrame(-56.0).autoStopReason)
         }
         var timeoutReason: AutoStopReason? = null
-        repeat(110) { // 合计 9200ms > 9000ms
+        repeat(30) { // 合计 10400ms > 10000ms
             val ev = silentDetector.processFrame(-56.0)
             if (ev.autoStopReason != null) timeoutReason = ev.autoStopReason
         }

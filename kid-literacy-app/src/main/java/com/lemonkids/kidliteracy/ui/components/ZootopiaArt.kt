@@ -42,13 +42,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import android.graphics.Paint as AndroidPaint
+import android.graphics.Path as AndroidPath
+import android.graphics.RectF
+import android.graphics.Typeface
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -64,8 +72,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * 电影还原 ZPD 黄金警徽：三尖扇贝顶 + 上腰内收 + 下腹圆鼓 + 全金浮雕质感 + 中央深蓝圆章立体五角金星。
- * 点亮时触发旋转弹跳放大与金色扩散光环动画。
+ * 高精还原正版 ZPD 黄金警徽：双峰盾牌外框 + 点阵凹纹底盘 + 顶部 OFFICER 卷带 + TRUST / INTEGRITY · BRAVERY 铭文环 + 皇家蓝 10 棱面立体金星 + 底部 POLICE 卷带。
+ * 点亮时触发旋转弹跳放大与金色扩散光环动画，未点亮时呈现银灰低饱和金属态。
  */
 @Composable
 internal fun ZpdPoliceBadgeIcon(
@@ -81,177 +89,344 @@ internal fun ZpdPoliceBadgeIcon(
     LaunchedEffect(justLit, lit) {
         if (justLit && lit) {
             launch {
-                popScale.snapTo(0.38f)
-                popScale.animateTo(1.52f, tween(210, easing = FastOutSlowInEasing))
-                popScale.animateTo(1.06f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
+                popScale.snapTo(0.42f)
+                popScale.animateTo(1.42f, tween(210, easing = FastOutSlowInEasing))
+                popScale.animateTo(1.04f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
             }
             launch {
-                popRotate.snapTo(-34f)
-                popRotate.animateTo(12f, tween(210, easing = FastOutSlowInEasing))
+                popRotate.snapTo(-28f)
+                popRotate.animateTo(10f, tween(210, easing = FastOutSlowInEasing))
                 popRotate.animateTo(0f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
             }
             launch {
                 ringProgress.snapTo(0f)
-                ringProgress.animateTo(1f, tween(650, easing = FastOutSlowInEasing))
+                ringProgress.animateTo(1f, tween(680, easing = FastOutSlowInEasing))
             }
         } else {
-            popScale.snapTo(if (lit) 1.04f else 0.96f)
+            popScale.snapTo(if (lit) 1.02f else 0.95f)
             popRotate.snapTo(0f)
             ringProgress.snapTo(0f)
         }
     }
 
+    val badgeHeight = size * 1.075f
     Box(
-        modifier = modifier.size(width = size, height = size * 1.125f),
+        modifier = modifier.size(width = size, height = badgeHeight),
         contentAlignment = Alignment.Center
     ) {
         if (ringProgress.value > 0f && ringProgress.value < 1f) {
-            Canvas(modifier = Modifier.size(size * 1.6f)) {
+            Canvas(modifier = Modifier.size(size * 1.56f)) {
                 val p = ringProgress.value
                 drawCircle(
-                    color = Color(0xFFFFBD1B).copy(alpha = (1f - p) * 0.85f),
+                    color = Color(0xFFFFBD1B).copy(alpha = (1f - p) * 0.88f),
                     radius = (this.size.minDimension * 0.25f) + (this.size.minDimension * 0.25f * p),
-                    style = Stroke(width = 3.dp.toPx() * (1f - p * 0.5f))
+                    style = Stroke(width = 3.2.dp.toPx() * (1f - p * 0.5f))
                 )
             }
         }
         Canvas(
             modifier = Modifier
-                .size(width = size, height = size * 1.125f)
+                .size(width = size, height = badgeHeight)
                 .graphicsLayer {
                     scaleX = popScale.value
                     scaleY = popScale.value
                     rotationZ = popRotate.value
-                    alpha = if (lit) 1f else 0.36f
+                    alpha = if (lit) 1f else 0.44f
                 }
         ) {
             val w = this.size.width
             val h = this.size.height
-            fun x(v: Float) = w * (v / 64f)
-            fun y(v: Float) = h * (v / 72f)
+            fun x(v: Float) = w * (v / 400f)
+            fun y(v: Float) = h * (v / 430f)
+
+            val rimStrokeDark = if (lit) Color(0xFF6C3E00) else Color(0xFF707E91)
+            val bevelHighlight = if (lit) Color(0xFFFFF8CA) else Color(0xFFF6F9FC)
+            val engravingColor = if (lit) Color(0xFF261B06) else Color(0xFF566374)
 
             val outerPath = Path().apply {
-                moveTo(x(32f), y(3f))
-                cubicTo(x(37f), y(9f), x(45f), y(10f), x(53f), y(7f))
-                cubicTo(x(51f), y(15f), x(49f), y(21f), x(51f), y(27f))
-                cubicTo(x(55f), y(37f), x(56f), y(48f), x(48f), y(58f))
-                cubicTo(x(43f), y(64f), x(36f), y(66f), x(32f), y(69f))
-                cubicTo(x(28f), y(66f), x(21f), y(64f), x(16f), y(58f))
-                cubicTo(x(8f), y(48f), x(9f), y(37f), x(13f), y(27f))
-                cubicTo(x(15f), y(21f), x(13f), y(15f), x(11f), y(7f))
-                cubicTo(x(19f), y(10f), x(27f), y(9f), x(32f), y(3f))
+                moveTo(x(200f), y(44f))
+                cubicTo(x(232f), y(45f), x(262f), y(27f), x(288f), y(26f))
+                cubicTo(x(312f), y(26f), x(336f), y(58f), x(358f), y(94f))
+                cubicTo(x(338f), y(118f), x(326f), y(142f), x(332f), y(174f))
+                cubicTo(x(344f), y(218f), x(368f), y(258f), x(364f), y(300f))
+                cubicTo(x(358f), y(356f), x(286f), y(382f), x(200f), y(408f))
+                cubicTo(x(114f), y(382f), x(42f), y(356f), x(36f), y(300f))
+                cubicTo(x(32f), y(258f), x(56f), y(218f), x(68f), y(174f))
+                cubicTo(x(74f), y(142f), x(62f), y(118f), x(42f), y(94f))
+                cubicTo(x(64f), y(58f), x(88f), y(26f), x(112f), y(26f))
+                cubicTo(x(138f), y(27f), x(168f), y(45f), x(200f), y(44f))
                 close()
             }
-            val outerBrush = if (lit) {
-                Brush.linearGradient(
-                    colors = listOf(Color(0xFFFFF7BE), Color(0xFFFFD447), Color(0xFFE59A12), Color(0xFFA86200)),
-                    start = Offset(x(8f), y(4f)),
-                    end = Offset(x(56f), y(68f))
-                )
-            } else {
-                Brush.linearGradient(listOf(Color(0xFFE1E8F0), Color(0xFFB5C4D6)))
-            }
-            drawPath(outerPath, brush = outerBrush)
-            drawPath(
-                outerPath,
-                color = if (lit) Color(0xFF7A4400) else Color(0xFF7C8FA6),
-                style = Stroke(width = w * 0.032f, join = StrokeJoin.Round)
-            )
 
             val innerPath = Path().apply {
-                moveTo(x(32f), y(7.5f))
-                cubicTo(x(36.5f), y(12.2f), x(43.2f), y(13f), x(49f), y(11f))
-                cubicTo(x(47.3f), y(17.5f), x(46f), y(22.5f), x(47.6f), y(28f))
-                cubicTo(x(51f), y(36.5f), x(51.8f), y(46.2f), x(45.2f), y(54.8f))
-                cubicTo(x(41f), y(60f), x(35.5f), y(62f), x(32f), y(64.5f))
-                cubicTo(x(28.5f), y(62f), x(23f), y(60f), x(18.8f), y(54.8f))
-                cubicTo(x(12.2f), y(46.2f), x(13f), y(36.5f), x(16.4f), y(28f))
-                cubicTo(x(18f), y(22.5f), x(16.7f), y(17.5f), x(15f), y(11f))
-                cubicTo(x(20.8f), y(13f), x(27.5f), y(12.2f), x(32f), y(7.5f))
+                moveTo(x(200f), y(66f))
+                cubicTo(x(228f), y(67f), x(254f), y(51f), x(280f), y(50f))
+                cubicTo(x(299f), y(50f), x(315f), y(71f), x(332f), y(97f))
+                cubicTo(x(314f), y(120f), x(304f), y(144f), x(310f), y(178f))
+                cubicTo(x(322f), y(218f), x(343f), y(256f), x(339f), y(294f))
+                cubicTo(x(334f), y(340f), x(272f), y(361f), x(200f), y(385f))
+                cubicTo(x(128f), y(361f), x(66f), y(340f), x(61f), y(294f))
+                cubicTo(x(57f), y(256f), x(78f), y(218f), x(90f), y(178f))
+                cubicTo(x(96f), y(144f), x(86f), y(120f), x(68f), y(97f))
+                cubicTo(x(85f), y(71f), x(101f), y(50f), x(120f), y(50f))
+                cubicTo(x(146f), y(51f), x(172f), y(67f), x(200f), y(66f))
                 close()
             }
-            val innerBrush = if (lit) {
-                Brush.linearGradient(listOf(Color(0xFFFFF2A6), Color(0xFFF6B926), Color(0xFFC67B08)))
+
+            val rimBrush = if (lit) {
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFFFFF5B0), Color(0xFFF6C846), Color(0xFFC88710), Color(0xFFFCE072), Color(0xFF8A5202)),
+                    start = Offset(x(56f), y(26f)),
+                    end = Offset(x(344f), y(404f))
+                )
             } else {
-                Brush.linearGradient(listOf(Color(0xFFEEF3F8), Color(0xFFC9D5E4)))
+                Brush.linearGradient(listOf(Color(0xFFE7EDF4), Color(0xFFC7D2DF), Color(0xFF9AA8BA)))
             }
-            drawPath(innerPath, brush = innerBrush)
-            drawPath(
-                innerPath,
-                color = if (lit) Color(0xFFFFF6C2) else Color.White,
-                style = Stroke(width = w * 0.018f)
+            drawPath(outerPath, brush = rimBrush)
+            drawPath(outerPath, color = rimStrokeDark, style = Stroke(width = x(5.5f), join = StrokeJoin.Round))
+
+            val fieldBrush = if (lit) {
+                Brush.radialGradient(
+                    colors = listOf(Color(0xFFF9D562), Color(0xFFD49A24), Color(0xFF9A6408)),
+                    center = Offset(x(176f), y(164f)),
+                    radius = x(235f)
+                )
+            } else {
+                Brush.radialGradient(
+                    colors = listOf(Color(0xFFDEE5EE), Color(0xFFBCC7D6), Color(0xFF9CA8B8)),
+                    center = Offset(x(176f), y(164f)),
+                    radius = x(235f)
+                )
+            }
+            drawPath(innerPath, brush = fieldBrush)
+
+            // 内部点阵金属凸纹（跳过中心圆章遮盖区以保持轻快渲染）
+            clipPath(innerPath) {
+                val dotHighlight = if (lit) Color(0xFFFFEC9E).copy(alpha = 0.84f) else Color.White.copy(alpha = 0.72f)
+                val dotShadow = if (lit) Color(0xFF7D4C03).copy(alpha = 0.52f) else Color(0xFF788699).copy(alpha = 0.45f)
+                val dotR = x(2.4f)
+                var rowIdx = 0
+                var gy = 54f
+                while (gy <= 378f) {
+                    var gx = if (rowIdx % 2 == 0) 62f else 71f
+                    while (gx <= 338f) {
+                        val dxCenter = gx - 200f
+                        val dyCenter = gy - 216f
+                        if (dxCenter * dxCenter + dyCenter * dyCenter > 108f * 108f) {
+                            drawCircle(dotShadow, radius = dotR * 1.15f, center = Offset(x(gx + 1.1f), y(gy + 1.1f)))
+                            drawCircle(dotHighlight, radius = dotR, center = Offset(x(gx), y(gy)))
+                        }
+                        gx += 18f
+                    }
+                    rowIdx++
+                    gy += 15f
+                }
+            }
+            drawPath(innerPath, color = rimStrokeDark, style = Stroke(width = x(3.2f), join = StrokeJoin.Round))
+
+            // 3. 中央同心圆徽章环
+            val sealCenter = Offset(x(200f), y(216f))
+            val ringOuterR = x(113f)
+            drawCircle(
+                brush = if (lit) {
+                    Brush.linearGradient(
+                        colors = listOf(Color(0xFFFFF3A8), Color(0xFFE7B336), Color(0xFFB0740D)),
+                        start = Offset(x(120f), y(120f)),
+                        end = Offset(x(280f), y(312f))
+                    )
+                } else {
+                    Brush.linearGradient(listOf(Color(0xFFEDF2F7), Color(0xFFC4CFDC)))
+                },
+                radius = ringOuterR,
+                center = sealCenter
+            )
+            drawCircle(color = rimStrokeDark, radius = ringOuterR, center = sealCenter, style = Stroke(width = x(3.4f)))
+            drawCircle(color = bevelHighlight.copy(alpha = 0.65f), radius = x(108.5f), center = sealCenter, style = Stroke(width = x(1.8f)))
+            drawCircle(color = rimStrokeDark, radius = x(71f), center = sealCenter, style = Stroke(width = x(2.8f)))
+
+            // 底部中央分隔铆钉圆点
+            drawCircle(
+                color = if (lit) Color(0xFFE3AB2C) else Color(0xFFC7D2DF),
+                radius = x(4.6f),
+                center = Offset(x(200f), y(306f))
+            )
+            drawCircle(
+                color = rimStrokeDark,
+                radius = x(4.6f),
+                center = Offset(x(200f), y(306f)),
+                style = Stroke(width = x(1.5f))
             )
 
-            // 上方弧形饰条
-            val topRibbon = Path().apply {
-                moveTo(x(20f), y(20.5f))
-                quadraticBezierTo(x(32f), y(16.2f), x(44f), y(20.5f))
-            }
-            drawPath(
-                topRibbon,
-                color = if (lit) Color(0xFF8C4E00) else Color(0xFF8A9BB0),
-                style = Stroke(width = w * 0.036f, cap = StrokeCap.Round)
-            )
-
-            // 中央深蓝圆形徽章底盘
-            val sealCenter = Offset(x(32f), y(39f))
-            val sealRadius = x(14.5f)
+            // 4. 中心深皇家蓝圆形珐琅底盘 + 10 棱面立体金星
+            drawCircle(brush = rimBrush, radius = x(66f), center = sealCenter)
             drawCircle(
                 brush = if (lit) {
                     Brush.radialGradient(
-                        colors = listOf(Color(0xFF2B5292), Color(0xFF0E1E3C)),
-                        center = Offset(x(29f), y(36f)),
-                        radius = sealRadius * 1.2f
+                        colors = listOf(Color(0xFF295ED8), Color(0xFF133DA6), Color(0xFF071B54)),
+                        center = Offset(x(184f), y(198f)),
+                        radius = x(74f)
                     )
                 } else {
-                    Brush.radialGradient(listOf(Color(0xFF98A9BE), Color(0xFF75879E)))
+                    Brush.radialGradient(
+                        colors = listOf(Color(0xFF93A3B7), Color(0xFF6F8096)),
+                        center = Offset(x(184f), y(198f)),
+                        radius = x(74f)
+                    )
                 },
-                radius = sealRadius,
+                radius = x(61f),
                 center = sealCenter
             )
-            drawCircle(
-                color = if (lit) Color(0xFFFFF3B0) else Color(0xFFE5ECF4),
-                radius = sealRadius,
-                center = sealCenter,
-                style = Stroke(width = w * 0.03f)
+            drawArc(
+                color = Color.White.copy(alpha = 0.28f),
+                startAngle = 215f,
+                sweepAngle = 105f,
+                useCenter = false,
+                topLeft = Offset(x(146f), y(162f)),
+                size = Size(x(108f), y(108f)),
+                style = Stroke(width = x(3.6f), cap = StrokeCap.Round)
             )
 
-            // 中央立体五角金星
-            val starPath = Path()
-            val outerR = x(11.4f)
-            val innerR = x(5.0f)
-            for (i in 0 until 10) {
-                val r = if (i % 2 == 0) outerR else innerR
+            val starVertices = Array(10) { i ->
+                val r = if (i % 2 == 0) x(54f) else x(21.5f)
                 val angle = (-90.0 + i * 36.0) * PI / 180.0
-                val sx = sealCenter.x + (r * cos(angle)).toFloat()
-                val sy = sealCenter.y + (r * sin(angle)).toFloat()
-                if (i == 0) starPath.moveTo(sx, sy) else starPath.lineTo(sx, sy)
+                Offset(
+                    sealCenter.x + (r * cos(angle)).toFloat(),
+                    sealCenter.y + (r * sin(angle)).toFloat()
+                )
             }
-            starPath.close()
-            drawPath(
-                starPath,
-                brush = if (lit) {
-                    Brush.linearGradient(listOf(Color(0xFFFFFBE0), Color(0xFFFFD84D), Color(0xFFC77B06)))
-                } else {
-                    Brush.linearGradient(listOf(Color(0xFFF3F6FA), Color(0xFFD5DFEC)))
+            val facetLightBrush = if (lit) {
+                Brush.linearGradient(listOf(Color(0xFFFFFBE0), Color(0xFFF4C438)))
+            } else {
+                Brush.linearGradient(listOf(Color(0xFFF7FAFC), Color(0xFFDCE4EE)))
+            }
+            val facetDarkBrush = if (lit) {
+                Brush.linearGradient(listOf(Color(0xFFCA8C15), Color(0xFF865103)))
+            } else {
+                Brush.linearGradient(listOf(Color(0xFFB7C3D2), Color(0xFF8D9CB0)))
+            }
+            for (i in 0 until 10) {
+                val facet = Path().apply {
+                    moveTo(sealCenter.x, sealCenter.y)
+                    lineTo(starVertices[i].x, starVertices[i].y)
+                    lineTo(starVertices[(i + 1) % 10].x, starVertices[(i + 1) % 10].y)
+                    close()
                 }
-            )
-            drawPath(
-                starPath,
-                color = if (lit) Color(0xFF8A4D00) else Color(0xFF8D9EB3),
-                style = Stroke(width = w * 0.014f, join = StrokeJoin.Round)
-            )
-
-            // 下方荣誉飘带弧线
-            val bottomRibbon = Path().apply {
-                moveTo(x(19f), y(54.5f))
-                quadraticBezierTo(x(32f), y(61.5f), x(45f), y(54.5f))
+                drawPath(facet, brush = if (i % 2 == 0) facetLightBrush else facetDarkBrush)
             }
-            drawPath(
-                bottomRibbon,
-                color = if (lit) Color(0xFF8C4E00) else Color(0xFF8A9BB0),
-                style = Stroke(width = w * 0.036f, cap = StrokeCap.Round)
-            )
+            val starOutline = Path().apply {
+                starVertices.forEachIndexed { idx, pt ->
+                    if (idx == 0) moveTo(pt.x, pt.y) else lineTo(pt.x, pt.y)
+                }
+                close()
+            }
+            drawPath(starOutline, color = rimStrokeDark, style = Stroke(width = x(1.8f), join = StrokeJoin.Round))
+
+            // 5. 顶部 OFFICER 弧形金带
+            val officerFoldColor = if (lit) Color(0xFF8B5505) else Color(0xFF7B899C)
+            val officerLeftFold = Path().apply {
+                moveTo(x(103f), y(86f))
+                lineTo(x(116f), y(122f))
+                lineTo(x(94f), y(110f))
+                close()
+            }
+            val officerRightFold = Path().apply {
+                moveTo(x(297f), y(86f))
+                lineTo(x(284f), y(122f))
+                lineTo(x(306f), y(110f))
+                close()
+            }
+            drawPath(officerLeftFold, color = officerFoldColor)
+            drawPath(officerRightFold, color = officerFoldColor)
+            val officerRibbon = Path().apply {
+                moveTo(x(102f), y(86f))
+                quadraticBezierTo(x(200f), y(48f), x(298f), y(86f))
+                lineTo(x(282f), y(122f))
+                quadraticBezierTo(x(200f), y(88f), x(118f), y(122f))
+                close()
+            }
+            val ribbonBrush = if (lit) {
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFFD79B21), Color(0xFFFFF19F), Color(0xFFF4C744), Color(0xFFA16707)),
+                    start = Offset(x(80f), y(80f)),
+                    end = Offset(x(320f), y(140f))
+                )
+            } else {
+                Brush.linearGradient(listOf(Color(0xFFD6E0EB), Color(0xFFF3F7FB), Color(0xFFB5C2D1)))
+            }
+            drawPath(officerRibbon, brush = ribbonBrush)
+            drawPath(officerRibbon, color = rimStrokeDark, style = Stroke(width = x(2.8f), join = StrokeJoin.Round))
+
+            // 6. 底部 POLICE 弧形卷带
+            val policeLeftFold = Path().apply {
+                moveTo(x(76f), y(312f))
+                lineTo(x(96f), y(300f))
+                lineTo(x(106f), y(322f))
+                close()
+            }
+            val policeRightFold = Path().apply {
+                moveTo(x(324f), y(312f))
+                lineTo(x(304f), y(300f))
+                lineTo(x(294f), y(322f))
+                close()
+            }
+            drawPath(policeLeftFold, color = officerFoldColor)
+            drawPath(policeRightFold, color = officerFoldColor)
+            val policeRibbon = Path().apply {
+                moveTo(x(76f), y(312f))
+                quadraticBezierTo(x(200f), y(350f), x(324f), y(312f))
+                lineTo(x(304f), y(366f))
+                quadraticBezierTo(x(200f), y(403f), x(96f), y(366f))
+                close()
+            }
+            drawPath(policeRibbon, brush = ribbonBrush)
+            drawPath(policeRibbon, color = rimStrokeDark, style = Stroke(width = x(3f), join = StrokeJoin.Round))
+
+            // 7. 沿弧形路径绘制高精铭文：OFFICER / TRUST / INTEGRITY / BRAVERY / POLICE
+            drawIntoCanvas { canvas ->
+                val nativeCanvas = canvas.nativeCanvas
+                val textPaint = AndroidPaint(AndroidPaint.ANTI_ALIAS_FLAG).apply {
+                    typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                    textAlign = AndroidPaint.Align.CENTER
+                    color = engravingColor.toArgb()
+                }
+
+                // TRUST（顶部内弧）
+                val trustPath = AndroidPath().apply {
+                    addArc(RectF(x(117f), y(133f), x(283f), y(299f)), 216f, 108f)
+                }
+                textPaint.textSize = x(20f)
+                textPaint.letterSpacing = 0.14f
+                nativeCanvas.drawTextOnPath("TRUST", trustPath, 0f, -textPaint.textSize * 0.08f, textPaint)
+
+                // INTEGRITY & BRAVERY（下半环对称绕排）
+                val ringRect = RectF(x(102f), y(118f), x(298f), y(314f))
+                textPaint.textSize = x(17.5f)
+                textPaint.letterSpacing = 0.10f
+                val integrityPath = AndroidPath().apply { addArc(ringRect, 174f, -72f) }
+                nativeCanvas.drawTextOnPath("INTEGRITY", integrityPath, 0f, -textPaint.textSize * 0.04f, textPaint)
+
+                val braveryPath = AndroidPath().apply { addArc(ringRect, 78f, -72f) }
+                nativeCanvas.drawTextOnPath("BRAVERY", braveryPath, 0f, -textPaint.textSize * 0.04f, textPaint)
+
+                // OFFICER（顶部金色卷带）
+                val officerArc = AndroidPath().apply {
+                    moveTo(x(114f), y(104f))
+                    quadTo(x(200f), y(68f), x(286f), y(104f))
+                }
+                textPaint.textSize = x(21.5f)
+                textPaint.letterSpacing = 0.16f
+                nativeCanvas.drawTextOnPath("OFFICER", officerArc, 0f, textPaint.textSize * 0.34f, textPaint)
+
+                // POLICE（底部蓝色珐琅字）
+                val policeArc = AndroidPath().apply {
+                    moveTo(x(96f), y(338f))
+                    quadTo(x(200f), y(375f), x(304f), y(338f))
+                }
+                textPaint.color = if (lit) Color(0xFF0F3188).toArgb() else Color(0xFF566374).toArgb()
+                textPaint.textSize = x(35f)
+                textPaint.letterSpacing = 0.22f
+                nativeCanvas.drawTextOnPath("POLICE", policeArc, 0f, textPaint.textSize * 0.34f, textPaint)
+            }
         }
     }
 }
@@ -264,26 +439,27 @@ internal fun ZpdBadgeRail(
     correctReadings: Int,
     requiredReadings: Int,
     animatedBadgeIndex: Int,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    badgeSize: Dp = 46.dp
 ) {
     val count = requiredReadings.coerceAtLeast(1)
     Surface(
         modifier = modifier,
         shape = RoundedCornerShape(50),
-        color = Color.White.copy(alpha = 0.86f),
-        border = BorderStroke(1.8.dp, Color(0xFFFFE08A)),
+        color = Color.White.copy(alpha = 0.90f),
+        border = BorderStroke(2.2.dp, Color(0xFFFFD45A)),
         shadowElevation = 0.dp
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(7.dp),
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             repeat(count) { idx ->
                 ZpdPoliceBadgeIcon(
                     lit = idx < correctReadings,
                     justLit = idx == animatedBadgeIndex,
-                    size = 28.dp
+                    size = badgeSize
                 )
             }
         }
