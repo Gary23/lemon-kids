@@ -33,28 +33,68 @@ internal data class RewardImageEntry(
     val signedAtMillis: Long
 )
 
+internal data class ImageTarget(
+    val key: String,
+    val familyId: String,
+    val imagePath: String?
+)
+
 private const val IMAGE_URL_LIFETIME_MILLIS = 10 * 60 * 1000L
 private const val IMAGE_URL_RESIGN_MILLIS = 9 * 60 * 1000L
 private val DEFAULT_RESUME_RETRY_DELAYS_MS = listOf(600L, 1200L)
+
+internal fun retainImageEntries(
+    family: String,
+    targets: List<ImageTarget>,
+    entries: Map<String, RewardImageEntry>,
+    nowMillis: Long
+): Map<String, RewardImageEntry> = targets.mapNotNull { target ->
+    val entry = entries[target.key] ?: return@mapNotNull null
+    val age = nowMillis - entry.signedAtMillis
+    if (target.familyId == family && entry.familyId == family &&
+        target.imagePath == entry.path && age in 0 until IMAGE_URL_LIFETIME_MILLIS
+    ) target.key to entry else null
+}.toMap()
 
 internal fun retainRewardImageEntries(
     family: String,
     snapshot: RewardSnapshot,
     entries: Map<String, RewardImageEntry>,
     nowMillis: Long
-): Map<String, RewardImageEntry> = snapshot.rewards.mapNotNull { reward ->
-    val entry = entries[reward.id] ?: return@mapNotNull null
-    val age = nowMillis - entry.signedAtMillis
-    if (reward.familyId == family && entry.familyId == family &&
-        reward.imagePath == entry.path && age in 0 until IMAGE_URL_LIFETIME_MILLIS
-    ) reward.id to entry else null
-}.toMap()
+): Map<String, RewardImageEntry> = retainImageEntries(
+    family = family,
+    targets = snapshot.rewards.map { ImageTarget(it.id, it.familyId, it.imagePath) },
+    entries = entries,
+    nowMillis = nowMillis
+)
+
+internal fun redemptionImageTargets(snapshot: RewardSnapshot): List<ImageTarget> {
+    val rewardById = snapshot.rewards.associateBy { it.id }
+    return snapshot.redemptions.map { redemption ->
+        val effectivePath = redemption.imagePath?.takeIf { it.isNotBlank() }
+            ?: rewardById[redemption.rewardId]?.imagePath
+        ImageTarget(redemption.id, redemption.familyId, effectivePath)
+    }
+}
+
+internal fun retainRedemptionImageEntries(
+    family: String,
+    snapshot: RewardSnapshot,
+    entries: Map<String, RewardImageEntry>,
+    nowMillis: Long
+): Map<String, RewardImageEntry> = retainImageEntries(
+    family = family,
+    targets = redemptionImageTargets(snapshot),
+    entries = entries,
+    nowMillis = nowMillis
+)
 
 data class RewardUiState(
     val loading: Boolean = true,
     val refreshing: Boolean = false,
     val snapshot: RewardSnapshot? = null,
     val imageUrls: Map<String, String> = emptyMap(),
+    val redemptionImageUrls: Map<String, String> = emptyMap(),
     val error: String? = null,
     val feedback: String? = null,
     val confirmation: RewardConfirmation? = null,
@@ -90,6 +130,17 @@ class RewardViewModel internal constructor(
     private var childId: String? = null
     private var familyId: String? = null
     private var imageEntries: Map<String, RewardImageEntry> = emptyMap()
+    private var redemptionImageEntries: Map<String, RewardImageEntry> = emptyMap()
+
+    private fun resetImageEntries() {
+        imageEntries = emptyMap()
+        redemptionImageEntries = emptyMap()
+    }
+
+    private fun retainAllImageEntries(family: String, snapshot: RewardSnapshot, nowMillis: Long) {
+        imageEntries = retainRewardImageEntries(family, snapshot, imageEntries, nowMillis)
+        redemptionImageEntries = retainRedemptionImageEntries(family, snapshot, redemptionImageEntries, nowMillis)
+    }
 
     init { refresh() }
 
@@ -108,19 +159,19 @@ class RewardViewModel internal constructor(
             if (child.isNullOrBlank() || family.isNullOrBlank()) {
                 childId = null
                 familyId = null
-                imageEntries = emptyMap()
+                resetImageEntries()
                 _uiState.value = _uiState.value.copy(
                     loading = false, refreshing = false,
-                    snapshot = null, imageUrls = emptyMap(), confirmation = null,
+                    snapshot = null, imageUrls = emptyMap(), redemptionImageUrls = emptyMap(), confirmation = null,
                     pendingRequestId = null, pendingRewardId = null,
                     error = "孩子或家庭信息暂不可用，请重新登录后重试"
                 )
                 return@launch
             }
             if (childId != null && (childId != child || familyId != family)) {
-                imageEntries = emptyMap()
+                resetImageEntries()
                 _uiState.value = _uiState.value.copy(
-                    snapshot = null, imageUrls = emptyMap(), confirmation = null,
+                    snapshot = null, imageUrls = emptyMap(), redemptionImageUrls = emptyMap(), confirmation = null,
                     pendingRequestId = null, pendingRewardId = null
                 )
             }
@@ -132,7 +183,7 @@ class RewardViewModel internal constructor(
                 val result = rewardRepository.getRewardSnapshot(family, child)
                 val snapshot = result.getOrNull()
                 if (snapshot != null) {
-                    imageEntries = retainRewardImageEntries(family, snapshot, imageEntries, clockMillis())
+                    retainAllImageEntries(family, snapshot, clockMillis())
                     val pendingConfirmed = _uiState.value.pendingRequestId?.let { id ->
                         snapshot.redemptions.any { it.id == id }
                     } == true
@@ -140,6 +191,7 @@ class RewardViewModel internal constructor(
                         loading = false,
                         snapshot = snapshot,
                         imageUrls = imageEntries.mapValues { it.value.url },
+                        redemptionImageUrls = redemptionImageEntries.mapValues { it.value.url },
                         error = null,
                         pendingRequestId = if (pendingConfirmed) null else _uiState.value.pendingRequestId,
                         pendingRewardId = if (pendingConfirmed) null else _uiState.value.pendingRewardId,
@@ -177,7 +229,7 @@ class RewardViewModel internal constructor(
     fun clearForAccountSwitch() {
         childId = null
         familyId = null
-        imageEntries = emptyMap()
+        resetImageEntries()
         _uiState.value = RewardUiState()
     }
 
@@ -247,12 +299,17 @@ class RewardViewModel internal constructor(
             }
             if (snapshot != null) rewardRepository.requestPointsRefresh()
             if (snapshot != null) {
-                imageEntries = retainRewardImageEntries(family, snapshot, imageEntries, clockMillis())
+                retainAllImageEntries(family, snapshot, clockMillis())
             }
             _uiState.value = _uiState.value.copy(
                 submitting = false,
                 snapshot = snapshot ?: _uiState.value.snapshot,
                 imageUrls = if (snapshot != null) imageEntries.mapValues { it.value.url } else _uiState.value.imageUrls,
+                redemptionImageUrls = if (snapshot != null) {
+                    redemptionImageEntries.mapValues { it.value.url }
+                } else {
+                    _uiState.value.redemptionImageUrls
+                },
                 confirmation = if (snapshot != null && actionApplied) null else action,
                 pendingRequestId = if (action.action == RewardAction.REDEEM && !redeemed) requestId else null,
                 pendingRewardId = if (action.action == RewardAction.REDEEM && !redeemed) action.id else null,
@@ -271,38 +328,68 @@ class RewardViewModel internal constructor(
         }
     }
 
+    private fun needsSigning(
+        target: ImageTarget,
+        family: String,
+        entries: Map<String, RewardImageEntry>,
+        nowMillis: Long
+    ): Boolean = !target.imagePath.isNullOrBlank() &&
+        target.familyId == family &&
+        (entries[target.key]?.let { it.path == target.imagePath && nowMillis - it.signedAtMillis < IMAGE_URL_RESIGN_MILLIS } != true)
+
+    private fun mergeSignedEntries(
+        retained: Map<String, RewardImageEntry>,
+        targets: List<ImageTarget>,
+        family: String,
+        signedByPath: Map<String, String>,
+        signedAtMillis: Long
+    ): Map<String, RewardImageEntry> = retained + targets.mapNotNull { target ->
+        val path = target.imagePath ?: return@mapNotNull null
+        val url = signedByPath[path] ?: return@mapNotNull null
+        target.key to RewardImageEntry(family, path, url, signedAtMillis)
+    }.toMap()
+
     private suspend fun updateRewardImageUrls(family: String, snapshot: RewardSnapshot) {
         val now = clockMillis()
-        val needsSigning = snapshot.rewards.filter { reward ->
-            !reward.imagePath.isNullOrBlank() && reward.familyId == family &&
-                (imageEntries[reward.id]?.let { now - it.signedAtMillis < IMAGE_URL_RESIGN_MILLIS } != true)
-        }
-        if (needsSigning.isEmpty()) return
-        val urls = resolveRewardImageUrls(
-            family,
-            snapshot.copy(rewards = needsSigning),
-            rewardRepository::createRewardImageUrl
-        )
+        val rewardTargetsNeedingSign = snapshot.rewards
+            .map { ImageTarget(it.id, it.familyId, it.imagePath) }
+            .filter { needsSigning(it, family, imageEntries, now) }
+        val redemptionTargetsNeedingSign = redemptionImageTargets(snapshot)
+            .filter { needsSigning(it, family, redemptionImageEntries, now) }
+        val allNeedingSign = rewardTargetsNeedingSign + redemptionTargetsNeedingSign
+        if (allNeedingSign.isEmpty()) return
+
+        val distinctPaths = allNeedingSign.mapNotNull { it.imagePath?.takeIf(String::isNotBlank) }.distinct()
+        val signedByPath = resolveSignedUrlsByPath(family, distinctPaths, rewardRepository::createRewardImageUrl)
         if (_uiState.value.snapshot !== snapshot || familyId != family) return
         val signedAt = clockMillis()
-        val retained = retainRewardImageEntries(family, snapshot, imageEntries, signedAt)
-        imageEntries = retained + needsSigning.mapNotNull { reward ->
-            val path = reward.imagePath ?: return@mapNotNull null
-            val url = urls[reward.id] ?: return@mapNotNull null
-            reward.id to RewardImageEntry(family, path, url, signedAt)
-        }.toMap()
-        _uiState.value = _uiState.value.copy(imageUrls = imageEntries.mapValues { it.value.url })
+        imageEntries = mergeSignedEntries(
+            retained = retainRewardImageEntries(family, snapshot, imageEntries, signedAt),
+            targets = rewardTargetsNeedingSign,
+            family = family,
+            signedByPath = signedByPath,
+            signedAtMillis = signedAt
+        )
+        redemptionImageEntries = mergeSignedEntries(
+            retained = retainRedemptionImageEntries(family, snapshot, redemptionImageEntries, signedAt),
+            targets = redemptionTargetsNeedingSign,
+            family = family,
+            signedByPath = signedByPath,
+            signedAtMillis = signedAt
+        )
+        _uiState.value = _uiState.value.copy(
+            imageUrls = imageEntries.mapValues { it.value.url },
+            redemptionImageUrls = redemptionImageEntries.mapValues { it.value.url }
+        )
     }
 }
 
-internal suspend fun resolveRewardImageUrls(
+internal suspend fun resolveSignedUrlsByPath(
     family: String,
-    snapshot: RewardSnapshot,
+    paths: List<String>,
     sign: suspend (String, String) -> Result<String>
 ): Map<String, String> = coroutineScope {
-    snapshot.rewards.mapNotNull { reward ->
-        val path = reward.imagePath?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
-        if (reward.familyId != family) return@mapNotNull null
+    paths.distinct().map { path ->
         async {
             val url = try {
                 sign(family, path).getOrNull()
@@ -311,7 +398,44 @@ internal suspend fun resolveRewardImageUrls(
             } catch (_: Exception) {
                 null
             }
-            url?.let { reward.id to it }
+            url?.let { path to it }
         }
     }.awaitAll().filterNotNull().toMap()
 }
+
+internal suspend fun resolveImageUrlsByTarget(
+    family: String,
+    targets: List<ImageTarget>,
+    sign: suspend (String, String) -> Result<String>
+): Map<String, String> {
+    val validTargets = targets.mapNotNull { target ->
+        val path = target.imagePath?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        if (target.familyId != family) return@mapNotNull null
+        target.key to path
+    }
+    if (validTargets.isEmpty()) return emptyMap()
+    val signedByPath = resolveSignedUrlsByPath(family, validTargets.map { it.second }, sign)
+    return validTargets.mapNotNull { (key, path) ->
+        signedByPath[path]?.let { key to it }
+    }.toMap()
+}
+
+internal suspend fun resolveRewardImageUrls(
+    family: String,
+    snapshot: RewardSnapshot,
+    sign: suspend (String, String) -> Result<String>
+): Map<String, String> = resolveImageUrlsByTarget(
+    family = family,
+    targets = snapshot.rewards.map { ImageTarget(it.id, it.familyId, it.imagePath) },
+    sign = sign
+)
+
+internal suspend fun resolveRedemptionImageUrls(
+    family: String,
+    snapshot: RewardSnapshot,
+    sign: suspend (String, String) -> Result<String>
+): Map<String, String> = resolveImageUrlsByTarget(
+    family = family,
+    targets = redemptionImageTargets(snapshot),
+    sign = sign
+)

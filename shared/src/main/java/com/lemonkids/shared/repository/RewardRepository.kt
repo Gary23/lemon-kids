@@ -16,7 +16,7 @@ interface RewardRepository {
     suspend fun deleteRewardImage(familyId: String, imagePath: String): Result<Unit>
     suspend fun createRewardImageUrl(familyId: String, imagePath: String): Result<String>
     suspend fun setRewardActive(rewardId: String, familyId: String, active: Boolean): Result<Unit>
-    suspend fun deleteReward(rewardId: String): Result<Unit>
+    suspend fun deleteReward(rewardId: String, familyId: String): Result<String?>
     suspend fun getRewardSnapshot(familyId: String, childId: String): Result<RewardSnapshot>
     suspend fun getChildPointsSummary(childId: String): Result<ChildPointsSummary>
     suspend fun adjustChildPoints(childId: String, amount: Int, reason: String?): Result<PointAdjustmentResult>

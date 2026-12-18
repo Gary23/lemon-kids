@@ -66,6 +66,12 @@
 | `sql/20261206_recognized_character_custom_date_verify.sql` | 核验上述 3 个 RPC 仅存在 1 个唯一签名、均含 `p_recognized_at` 且仅授予 `service_role` 执行权限 | 已执行 `20261206_recognized_character_custom_date.sql` |
 | `sql/20261208_parent_star_management.sql` | 新增同家庭家长手动加/扣星 RPC `adjust_child_points(uuid, integer, text)`（`±1..99`、原因 `<= 100` 字、允许负余额）；升级 `get_monthly_task_points` 纳入 `manual` 并允许同家庭家长读取；升级 `undo_task_completion` 移除余额不足拦截允许扣至负数 | 已部署奖励与任务基线（`users`、`point_records`、`tasks`、`redeem_reward`）；先于新版家长端「星星管理」部署 |
 | `sql/20261208_parent_star_management_verify.sql` | 单事务内验证家长加/扣星至负数、边界输入拦截、RLS/触发器保护、跨家庭/孩子/匿名拒绝、`growth_snapshot().total_exp` 不受 `manual` 影响、负余额禁止 `redeem_reward` 与允许 `undo_task_completion`，末尾 `ROLLBACK` | 已执行 `20261208_parent_star_management.sql` 且库中存在同家庭家长与孩子账号 |
+| `sql/20261218_reward_product_links.sql` | 为 `public.rewards` 增加可空 `product_url`（`http(s)` 且 `<= 2048` 字符）与 `source_platform`（`taobao`、`pinduoduo`、`douyin`、`other`）列及约束，刷新 PostgREST schema 缓存 | 已有 `public.rewards` 表与奖励目录基线；已在目标环境执行通过 |
+| `sql/20261218_reward_product_links_verify.sql` | 单事务内验证 `product_url` / `source_platform` 列、合法/非法约束、清空链接更新与同家庭家长写/孩子只读权限，末尾 `ROLLBACK` | 已执行 `20261218_reward_product_links.sql` 且库中存在同家庭家长与孩子账号 |
+| `sql/20261218_reward_soft_delete.sql` | 为 `public.rewards` 增加 `deleted_at` 列、状态约束、部分索引、收紧 RLS（过滤已删除行且禁止物理 `DELETE`）并新增受控 `delete_reward(uuid)` RPC（软删除、释放大心愿名额并返回原图片路径） | 已有 `public.rewards`、`public.users`、`public.reward_redemptions`；先于新版家长端删除功能部署 |
+| `sql/20261218_reward_soft_delete_verify.sql` | 单事务内验证 `deleted_at` 列/约束/RPC、大心愿名额释放、物理删除禁止、孩子端隐藏/禁兑/幂等重放/标记已使用/取消退星及越权拒绝，末尾 `ROLLBACK` | 已执行 `20261218_reward_soft_delete.sql` 且库中存在同家庭家长与孩子账号 |
+| `sql/20261218_redemption_image_snapshot.sql` | 为 `public.reward_redemptions` 增加 `image_path_snapshot` 列并回填既有未删图兑换记录；升级 `redeem_reward` 写入图片快照；升级 `can_delete_reward_image` 与 `delete_reward` 保护仍在兑换快照中的存储图片不被删除 | 已执行 `20261004_reward_images.sql`、`20260930_kid_real_rewards.sql` 与 `20261218_reward_soft_delete.sql`；已在目标环境执行 |
+| `sql/20261218_redemption_image_snapshot_verify.sql` | 单事务内验证 `image_path_snapshot` 列/约束/写入、已兑换删奖与换图防误删、未兑换清理、跨家庭路径拦截及孩子读取/退星留存，末尾 `ROLLBACK` | 已执行 `20261218_redemption_image_snapshot.sql` 且库中存在同家庭家长与孩子账号 |
 
 ## AI 必须遵守的规则
 
@@ -97,6 +103,9 @@
 - 认字每日每组字数迁移 `sql/20261204_literacy_group_size_setting.sql` 已在目标 Supabase 执行；验证脚本 `20261204_literacy_group_size_setting_verify.sql` 全部通过（默认 6、次日晋升、同日覆盖、改回取消、越界拦截、孩子只读、匿名拒绝、`position` 0..98、动态 8 字、无配置回退 6），真实配置确认当天仍 6 字、`2026-12-05` 起生效 8 字。认字端读取同一配置的逻辑在认字端流程单独交付。
 - 已认识字自定义收录日期迁移 `sql/20261206_recognized_character_custom_date.sql` 及其核验脚本 `sql/20261206_recognized_character_custom_date_verify.sql` 已在目标环境部署，配合新版 `evaluate-reading` 与认字端完成 Pad 真机人工验收。先 drop 旧签名再重建带 `p_recognized_at timestamptz default null` 的唯一签名，历史日期直接收录已认识时根任务 `learned_at` 同步落到所选日期，避免误触当天待认识快照重建。
 - 家长端星星管理迁移 `sql/20261208_parent_star_management.sql` 与验证脚本 `sql/20261208_parent_star_management_verify.sql` 已在线上 Supabase 执行并核验通过（测试写入全部回滚）。家长仅可通过受控 `adjust_child_points` RPC 增减孩子星星（单次 `±1..99`、原因 `<= 100` 字），允许余额扣至负数；`get_monthly_task_points` 统计当月（`Asia/Shanghai`）`task_complete` 与 `manual` 净累计且对同家庭家长开放只读；`undo_task_completion` 允许扣至负数；`redeem_reward` 仍拦截负余额兑换，`growth_snapshot().total_exp` 不受 `manual` 流水影响。
+- 家长端商品链接扩展迁移 `sql/20261218_reward_product_links.sql` 与验证脚本 `sql/20261218_reward_product_links_verify.sql` 已由用户在目标 Supabase SQL Editor 执行通过（均返回 `Success. No rows returned`）。两列均为可空加法迁移，向后兼容既有手动奖励。
+- 家长端奖励软删除迁移 `sql/20261218_reward_soft_delete.sql` 已由用户在目标 Supabase 部署并完成家长端真机联调（家长删除后星星银行不可再兑换，待使用记录的撤销退星与使用均正常）。`rewards` 表保留主键行、禁用物理 `DELETE`，通过 `deleted_at`、`rewards_deleted_state_valid` 与 `delete_reward(uuid)` 保证外键与历史流水完整。
+- 兑换记录图片快照迁移 `sql/20261218_redemption_image_snapshot.sql` 已由用户在目标 Supabase 执行并完成家长端真机测试。`reward_redemptions.image_path_snapshot` 记录兑换瞬间主图并回填历史未删图记录，`can_delete_reward_image` 与 `delete_reward` 自动保护仍被兑换快照引用的存储桶图片，供后续 `:kid-reward-app` 兑换袋展示。
 - 已执行初版求助表脚本的环境，先执行 `sql/20260801_literacy_help_content.sql`，再依次执行两个 `20260802` 认字迁移、`sql/20260804_literacy_learning_items.sql`、`sql/20260804_recognized_characters.sql`、`sql/20260805_literacy_help_request_sources.sql`、`sql/20260806_literacy_help_request_clicked_character.sql` 和 `sql/20260806_literacy_tts_assets.sql`；完成后不要再执行旧评测或旧建表脚本。
 
 ## 后续迁移规范

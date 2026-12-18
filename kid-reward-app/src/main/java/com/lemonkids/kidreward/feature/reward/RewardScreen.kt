@@ -4,6 +4,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,6 +15,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -25,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CardGiftcard
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
@@ -36,6 +41,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -44,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -52,14 +59,22 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -99,6 +114,7 @@ import com.lemonkids.shared.model.RewardRedemption
 import com.lemonkids.shared.model.RewardRedemptionStatus
 import com.lemonkids.shared.model.RewardSnapshot
 import kotlin.math.abs
+import kotlin.math.max
 
 private enum class StarBankTab {
     WISHES,
@@ -109,6 +125,11 @@ private enum class BagSubTab {
     PENDING,
     HISTORY
 }
+
+private data class RewardImagePreview(
+    val title: String,
+    val imageUrl: String
+)
 
 @Composable
 fun RewardScreen(
@@ -125,6 +146,11 @@ fun RewardScreen(
     var previousRecoveryRequired by remember { mutableStateOf(requiresSessionRecovery) }
     var activeTab by rememberSaveable { mutableStateOf(StarBankTab.WISHES) }
     var bagSubTab by rememberSaveable { mutableStateOf(BagSubTab.PENDING) }
+    var previewImage by remember { mutableStateOf<RewardImagePreview?>(null) }
+
+    LaunchedEffect(hasUser) {
+        if (!hasUser) previewImage = null
+    }
 
     LaunchedEffect(requiresSessionRecovery) {
         if (previousRecoveryRequired && !requiresSessionRecovery) {
@@ -265,6 +291,7 @@ fun RewardScreen(
                                     snapshot = snapshot,
                                     state = state,
                                     onRedeem = viewModel::confirmRedeem,
+                                    onPreviewImage = { title, url -> previewImage = RewardImagePreview(title, url) },
                                     modifier = Modifier.weight(1f).fillMaxWidth()
                                 )
                                 StarBankTab.BAG -> RedemptionBagTabContent(
@@ -274,6 +301,7 @@ fun RewardScreen(
                                     onSelectSubTab = { bagSubTab = it },
                                     onUse = viewModel::confirmUse,
                                     onCancel = viewModel::confirmCancel,
+                                    onPreviewImage = { title, url -> previewImage = RewardImagePreview(title, url) },
                                     modifier = Modifier.weight(1f).fillMaxWidth()
                                 )
                             }
@@ -287,6 +315,13 @@ fun RewardScreen(
                 onSelectTab = { activeTab = it }
             )
         }
+    }
+
+    previewImage?.let { preview ->
+        RewardImagePreviewDialog(
+            preview = preview,
+            onDismiss = { previewImage = null }
+        )
     }
 }
 
@@ -470,6 +505,7 @@ private fun WishlistTabContent(
     snapshot: RewardSnapshot,
     state: RewardUiState,
     onRedeem: (String) -> Unit,
+    onPreviewImage: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val balance = snapshot.balance
@@ -515,6 +551,7 @@ private fun WishlistTabContent(
                             actionEnabled = !state.submitting && state.error == null &&
                                 (state.pendingRequestId == null || state.pendingRewardId == featured.id),
                             onRedeem = { onRedeem(featured.id) },
+                            onPreviewImage = onPreviewImage,
                             modifier = Modifier.weight(0.62f)
                         )
                     } else {
@@ -537,6 +574,7 @@ private fun WishlistTabContent(
                         actionEnabled = !state.submitting && state.error == null &&
                             (state.pendingRequestId == null || state.pendingRewardId == featured.id),
                         onRedeem = { onRedeem(featured.id) },
+                        onPreviewImage = onPreviewImage,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -579,6 +617,7 @@ private fun WishlistTabContent(
                                 actionEnabled = !state.submitting && state.error == null &&
                                     (state.pendingRequestId == null || state.pendingRewardId == reward.id),
                                 onRedeem = { onRedeem(reward.id) },
+                                onPreviewImage = onPreviewImage,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -695,6 +734,7 @@ private fun BigWishCard(
     unavailable: Boolean,
     actionEnabled: Boolean,
     onRedeem: () -> Unit,
+    onPreviewImage: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val numerator = bigWishProgressNumerator(balance, reward.cost)
@@ -719,6 +759,7 @@ private fun BigWishCard(
                 imageKey = reward.id,
                 imagePath = reward.imagePath,
                 imageUrl = imageUrl,
+                onImageClick = imageUrl?.let { url -> { onPreviewImage(reward.title, url) } },
                 modifier = Modifier
                     .size(112.dp)
                     .clip(RoundedCornerShape(16.dp))
@@ -820,6 +861,7 @@ private fun SmallWishCard(
     unavailable: Boolean,
     actionEnabled: Boolean,
     onRedeem: () -> Unit,
+    onPreviewImage: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val blockReason = reward.redemptionBlockReason(balance, if (unavailable) setOf(reward.id) else emptySet())
@@ -852,6 +894,7 @@ private fun SmallWishCard(
                     imageKey = reward.id,
                     imagePath = reward.imagePath,
                     imageUrl = imageUrl,
+                    onImageClick = imageUrl?.let { url -> { onPreviewImage(reward.title, url) } },
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
@@ -953,6 +996,7 @@ private fun RedemptionBagTabContent(
     onSelectSubTab: (BagSubTab) -> Unit,
     onUse: (String) -> Unit,
     onCancel: (String) -> Unit,
+    onPreviewImage: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val rewardById = remember(snapshot.rewards) { snapshot.rewards.associateBy { it.id } }
@@ -1020,13 +1064,17 @@ private fun RedemptionBagTabContent(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             row.forEach { redemption ->
                                 val reward = rewardById[redemption.rewardId]
+                                val effectiveImagePath = redemption.imagePath?.takeIf { it.isNotBlank() } ?: reward?.imagePath
+                                val effectiveImageUrl = state.redemptionImageUrls[redemption.id]
+                                    ?: state.imageUrls[redemption.rewardId]
                                 BagPendingCard(
                                     redemption = redemption,
-                                    imagePath = reward?.imagePath,
-                                    imageUrl = state.imageUrls[redemption.rewardId],
+                                    imagePath = effectiveImagePath,
+                                    imageUrl = effectiveImageUrl,
                                     actionsEnabled = actionsEnabled,
                                     onUse = { onUse(redemption.id) },
                                     onCancel = { onCancel(redemption.id) },
+                                    onPreviewImage = onPreviewImage,
                                     modifier = Modifier.weight(1f)
                                 )
                             }
@@ -1043,6 +1091,10 @@ private fun RedemptionBagTabContent(
                             row.forEach { item ->
                                 item.redemption?.let { redemption ->
                                     val reward = rewardById[redemption.rewardId]
+                                    val effectiveImagePath = redemption.imagePath?.takeIf { it.isNotBlank() }
+                                        ?: reward?.imagePath
+                                    val effectiveImageUrl = state.redemptionImageUrls[redemption.id]
+                                        ?: state.imageUrls[redemption.rewardId]
                                     BagHistoryCard(
                                         title = redemption.title,
                                         subtitle = "消耗 ${redemption.cost} ★ · ${redemption.redeemedAt.take(10)}",
@@ -1054,8 +1106,9 @@ private fun RedemptionBagTabContent(
                                         statusBg = if (redemption.status == RewardRedemptionStatus.USED) LavenderSoft else SurfaceMuted,
                                         statusColor = if (redemption.status == RewardRedemptionStatus.USED) LavenderText else PlumSecondary,
                                         imageKey = redemption.rewardId,
-                                        imagePath = reward?.imagePath,
-                                        imageUrl = state.imageUrls[redemption.rewardId],
+                                        imagePath = effectiveImagePath,
+                                        imageUrl = effectiveImageUrl,
+                                        onPreviewImage = onPreviewImage,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -1073,6 +1126,7 @@ private fun RedemptionBagTabContent(
                                         imageKey = record.id,
                                         imagePath = null,
                                         imageUrl = null,
+                                        onPreviewImage = onPreviewImage,
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -1112,6 +1166,7 @@ private fun BagPendingCard(
     actionsEnabled: Boolean,
     onUse: () -> Unit,
     onCancel: () -> Unit,
+    onPreviewImage: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -1131,6 +1186,7 @@ private fun BagPendingCard(
                 imageKey = redemption.rewardId,
                 imagePath = imagePath,
                 imageUrl = imageUrl,
+                onImageClick = imageUrl?.let { url -> { onPreviewImage(redemption.title, url) } },
                 modifier = Modifier
                     .size(104.dp)
                     .clip(RoundedCornerShape(16.dp))
@@ -1204,6 +1260,7 @@ private fun BagHistoryCard(
     imageKey: String,
     imagePath: String?,
     imageUrl: String?,
+    onPreviewImage: (String, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
@@ -1223,6 +1280,7 @@ private fun BagHistoryCard(
                 imageKey = imageKey,
                 imagePath = imagePath,
                 imageUrl = imageUrl,
+                onImageClick = imageUrl?.let { url -> { onPreviewImage(title, url) } },
                 modifier = Modifier
                     .size(104.dp)
                     .clip(RoundedCornerShape(16.dp))
@@ -1400,19 +1458,170 @@ private data class DisplayRecord(
     val legacy: PointRecord?
 )
 
+internal fun nextDoubleTapScale(currentScale: Float): Float =
+    if (currentScale > 1.05f) 1f else 2f
+
+internal fun clampPreviewOffset(
+    offset: Offset,
+    scale: Float,
+    containerSize: IntSize
+): Offset {
+    if (scale <= 1f || containerSize.width <= 0 || containerSize.height <= 0) {
+        return Offset.Zero
+    }
+    val maxX = max(0f, (containerSize.width * (scale - 1f)) / 2f)
+    val maxY = max(0f, (containerSize.height * (scale - 1f)) / 2f)
+    return Offset(
+        x = offset.x.coerceIn(-maxX, maxX),
+        y = offset.y.coerceIn(-maxY, maxY)
+    )
+}
+
+@Composable
+private fun RewardImagePreviewDialog(
+    preview: RewardImagePreview,
+    onDismiss: () -> Unit
+) {
+    var scale by remember(preview.imageUrl) { mutableFloatStateOf(1f) }
+    var offset by remember(preview.imageUrl) { mutableStateOf(Offset.Zero) }
+    var containerSize by remember { mutableStateOf(IntSize.Zero) }
+    var loadFailed by remember(preview.imageUrl) { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.72f))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                ),
+            contentAlignment = Alignment.Center
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth(0.84f)
+                    .fillMaxHeight(0.86f)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {}
+                    ),
+                shape = RoundedCornerShape(24.dp),
+                color = Color.White,
+                shadowElevation = 10.dp
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = preview.title,
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = PlumInk,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        )
+                        IconButton(onClick = onDismiss) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "关闭图片预览",
+                                tint = PlumSecondary
+                            )
+                        }
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = Hairline)
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .background(PearlCanvas)
+                            .clipToBounds()
+                            .onSizeChanged { containerSize = it }
+                            .pointerInput(preview.imageUrl) {
+                                detectTapGestures(
+                                    onDoubleTap = {
+                                        val nextScale = nextDoubleTapScale(scale)
+                                        scale = nextScale
+                                        offset = if (nextScale <= 1f) Offset.Zero else clampPreviewOffset(offset, nextScale, containerSize)
+                                    }
+                                )
+                            }
+                            .pointerInput(preview.imageUrl) {
+                                detectTransformGestures { _, pan, zoom, _ ->
+                                    val updatedScale = (scale * zoom).coerceIn(1f, 3f)
+                                    scale = updatedScale
+                                    offset = clampPreviewOffset(offset + pan, updatedScale, containerSize)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (loadFailed) {
+                            Text("图片暂无法显示，请关闭后刷新奖励重试", fontSize = 13.sp, color = PlumMuted)
+                        } else {
+                            AsyncImage(
+                                model = preview.imageUrl,
+                                contentDescription = "${preview.title}的大图预览",
+                                contentScale = ContentScale.Fit,
+                                onError = { loadFailed = true },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(16.dp)
+                                    .graphicsLayer {
+                                        scaleX = scale
+                                        scaleY = scale
+                                        translationX = offset.x
+                                        translationY = offset.y
+                                    }
+                            )
+                        }
+                    }
+                    HorizontalDivider(thickness = 1.dp, color = Hairline)
+                    Box(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = "双指捏合或双击可放大查看，点击空白处关闭",
+                            fontSize = 12.sp,
+                            color = PlumMuted
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun RewardImage(
     title: String,
     imageKey: String,
     imagePath: String?,
     imageUrl: String?,
+    onImageClick: (() -> Unit)? = null,
     modifier: Modifier = Modifier.fillMaxSize()
 ) {
     var displayedPainter by remember(imageKey, imagePath, imageUrl == null) {
         mutableStateOf<Painter?>(null)
     }
+    val clickableModifier = if (onImageClick != null && imageUrl != null && displayedPainter != null) {
+        modifier.clickable(onClick = onImageClick)
+    } else {
+        modifier
+    }
     Box(
-        modifier = modifier.background(
+        modifier = clickableModifier.background(
             Brush.linearGradient(listOf(BlossomSoft.copy(alpha = 0.65f), LavenderSoft.copy(alpha = 0.65f)))
         ),
         contentAlignment = Alignment.Center

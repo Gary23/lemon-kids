@@ -117,7 +117,7 @@ class StarManageViewModelTest {
         override suspend fun deleteRewardImage(familyId: String, imagePath: String): Result<Unit> = error("unused")
         override suspend fun createRewardImageUrl(familyId: String, imagePath: String): Result<String> = error("unused")
         override suspend fun setRewardActive(rewardId: String, familyId: String, active: Boolean): Result<Unit> = error("unused")
-        override suspend fun deleteReward(rewardId: String): Result<Unit> = error("unused")
+        override suspend fun deleteReward(rewardId: String, familyId: String): Result<String?> = error("unused")
         override suspend fun getRewardSnapshot(familyId: String, childId: String): Result<RewardSnapshot> = error("unused")
         override suspend fun redeemReward(rewardId: String, childId: String, requestId: String): Result<Unit> = error("unused")
         override suspend fun cancelRewardRedemption(redemptionId: String, childId: String): Result<Unit> = error("unused")

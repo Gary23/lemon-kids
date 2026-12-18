@@ -9,6 +9,7 @@ import com.lemonkids.shared.model.PointRecord
 import com.lemonkids.shared.model.Reward
 import com.lemonkids.shared.model.RewardRedemption
 import com.lemonkids.shared.model.RewardSnapshot
+import com.lemonkids.shared.model.RewardSourcePlatforms
 import com.lemonkids.shared.model.User
 import com.lemonkids.shared.model.UserRole
 import com.lemonkids.shared.repository.RewardRepository
@@ -46,7 +47,9 @@ private data class RewardCreate(
     val description: String?,
     @SerialName("cover_key") val coverKey: String,
     @SerialName("image_path") val imagePath: String?,
-    @SerialName("is_featured") val isFeatured: Boolean
+    @SerialName("is_featured") val isFeatured: Boolean,
+    @SerialName("product_url") val productUrl: String?,
+    @SerialName("source_platform") val sourcePlatform: String?
 )
 
 @Serializable
@@ -57,11 +60,18 @@ private data class RewardUpdate(
     val description: String?,
     @SerialName("cover_key") val coverKey: String,
     @SerialName("image_path") val imagePath: String?,
-    @SerialName("is_featured") val isFeatured: Boolean
+    @SerialName("is_featured") val isFeatured: Boolean,
+    @SerialName("product_url") val productUrl: String?,
+    @SerialName("source_platform") val sourcePlatform: String?
 )
 
 @Serializable
 private data class UnavailableRewardId(@SerialName("reward_id") val rewardId: String)
+
+@Serializable
+private data class DeleteRewardResult(
+    @SerialName("deleted_image_path") val deletedImagePath: String? = null
+)
 
 @Singleton
 class SupabaseRewardRepository @Inject constructor(
@@ -77,7 +87,11 @@ class SupabaseRewardRepository @Inject constructor(
         suspend fun fetch() {
             try {
                 val rewards = postgrest.from("rewards").select {
-                    filter { eq("family_id", familyId); eq("is_active", true) }
+                    filter {
+                        eq("family_id", familyId)
+                        eq("is_active", true)
+                        filter("deleted_at", FilterOperator.IS, "null")
+                    }
                 }.decodeList<Reward>()
                 trySend(rewards)
             } catch (_: Exception) {}
@@ -89,13 +103,18 @@ class SupabaseRewardRepository @Inject constructor(
     override suspend fun getAllRewards(familyId: String): Result<List<Reward>> = runCatching {
         require(familyId.isNotBlank()) { "家庭信息不能为空" }
         postgrest.from("rewards").select {
-            filter { eq("family_id", familyId) }
+            filter {
+                eq("family_id", familyId)
+                filter("deleted_at", FilterOperator.IS, "null")
+            }
             order("created_at", Order.DESCENDING)
         }.decodeList<Reward>()
     }
 
     override suspend fun createReward(reward: Reward): Result<String> = runCatching {
         require(reward.familyId.isNotBlank()) { "家庭信息不能为空" }
+        val normalizedUrl = RewardSourcePlatforms.normalizeUrl(reward.productUrl)
+        val normalizedPlatform = RewardSourcePlatforms.normalizePlatform(normalizedUrl, reward.sourcePlatform)
         postgrest.from("rewards").insert(
             RewardCreate(
                 familyId = reward.familyId,
@@ -106,13 +125,17 @@ class SupabaseRewardRepository @Inject constructor(
                 description = reward.description?.trim()?.takeIf { it.isNotEmpty() },
                 coverKey = reward.coverKey,
                 imagePath = reward.imagePath?.also { validateImagePath(reward.familyId, it) },
-                isFeatured = reward.isFeatured
+                isFeatured = reward.isFeatured,
+                productUrl = normalizedUrl,
+                sourcePlatform = normalizedPlatform
             )
         ) { select() }.decodeSingle<Reward>().id
     }
 
     override suspend fun updateReward(reward: Reward): Result<Unit> = runCatching {
         require(reward.id.isNotBlank() && reward.familyId.isNotBlank()) { "奖励或家庭信息不能为空" }
+        val normalizedUrl = RewardSourcePlatforms.normalizeUrl(reward.productUrl)
+        val normalizedPlatform = RewardSourcePlatforms.normalizePlatform(normalizedUrl, reward.sourcePlatform)
         postgrest.from("rewards").update(
             RewardUpdate(
                 title = reward.title.trim(),
@@ -121,10 +144,16 @@ class SupabaseRewardRepository @Inject constructor(
                 description = reward.description?.trim()?.takeIf { it.isNotEmpty() },
                 coverKey = reward.coverKey,
                 imagePath = reward.imagePath?.also { validateImagePath(reward.familyId, it) },
-                isFeatured = reward.isFeatured
+                isFeatured = reward.isFeatured,
+                productUrl = normalizedUrl,
+                sourcePlatform = normalizedPlatform
             )
         ) {
-            filter { eq("id", reward.id); eq("family_id", reward.familyId) }
+            filter {
+                eq("id", reward.id)
+                eq("family_id", reward.familyId)
+                filter("deleted_at", FilterOperator.IS, "null")
+            }
             select()
         }.decodeSingle<Reward>()
         Unit
@@ -141,9 +170,25 @@ class SupabaseRewardRepository @Inject constructor(
         path
     }
 
-    override suspend fun deleteRewardImage(familyId: String, imagePath: String): Result<Unit> = runCatching {
-        validateImagePath(familyId, imagePath)
-        storage.from(IMAGE_BUCKET).delete(listOf(imagePath))
+    private suspend fun canDeleteRewardImage(imagePath: String): Boolean =
+        postgrest.rpc(
+            function = "can_delete_reward_image",
+            parameters = buildJsonObject { put("p_path", imagePath) }
+        ).decodeAs()
+
+    override suspend fun deleteRewardImage(familyId: String, imagePath: String): Result<Unit> {
+        return try {
+            validateImagePath(familyId, imagePath)
+            if (!canDeleteRewardImage(imagePath)) {
+                return Result.success(Unit)
+            }
+            storage.from(IMAGE_BUCKET).delete(listOf(imagePath))
+            Result.success(Unit)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Result.failure(error)
+        }
     }
 
     override suspend fun createRewardImageUrl(familyId: String, imagePath: String): Result<String> = runCatching {
@@ -161,15 +206,33 @@ class SupabaseRewardRepository @Inject constructor(
     override suspend fun setRewardActive(rewardId: String, familyId: String, active: Boolean): Result<Unit> = runCatching {
         require(rewardId.isNotBlank() && familyId.isNotBlank()) { "奖励或家庭信息不能为空" }
         postgrest.from("rewards").update(mapOf("is_active" to active)) {
-            filter { eq("id", rewardId); eq("family_id", familyId) }
+            filter {
+                eq("id", rewardId)
+                eq("family_id", familyId)
+                filter("deleted_at", FilterOperator.IS, "null")
+            }
             select()
         }.decodeSingle<Reward>()
         Unit
     }
 
-    override suspend fun deleteReward(rewardId: String): Result<Unit> = runCatching {
-        postgrest.from("rewards").update(mapOf("is_active" to false)) {
-            filter { eq("id", rewardId) }
+    override suspend fun deleteReward(rewardId: String, familyId: String): Result<String?> {
+        if (rewardId.isBlank() || familyId.isBlank()) {
+            return Result.failure(IllegalArgumentException("奖励或家庭信息不能为空"))
+        }
+        return try {
+            val params = buildJsonObject {
+                put("p_reward_id", rewardId)
+            }
+            val result = postgrest.rpc("delete_reward", params)
+                .decodeList<DeleteRewardResult>()
+                .firstOrNull()
+            Result.success(result?.deletedImagePath?.takeIf { it.isNotBlank() })
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            Log.e("RewardRepository", "删除奖励失败", error)
+            Result.failure(error)
         }
     }
 
@@ -185,7 +248,11 @@ class SupabaseRewardRepository @Inject constructor(
                 require(user.uid == childId && user.familyId == familyId) { "当前孩子不属于该家庭" }
                 stage = "读取家庭奖励"
                 val rewards = postgrest.from("rewards").select {
-                    filter { eq("family_id", familyId); eq("is_active", true) }
+                    filter {
+                        eq("family_id", familyId)
+                        eq("is_active", true)
+                        filter("deleted_at", FilterOperator.IS, "null")
+                    }
                     order("created_at", Order.DESCENDING)
                 }.decodeList<Reward>()
                 val redemptions = mutableListOf<RewardRedemption>()

@@ -7,6 +7,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lemonkids.shared.model.Reward
+import com.lemonkids.shared.model.RewardSourcePlatforms
 import com.lemonkids.shared.model.UserRole
 import com.lemonkids.shared.repository.AuthRepository
 import com.lemonkids.shared.repository.RewardRepository
@@ -23,12 +24,17 @@ data class RewardDraft(
     val cost: String,
     val repeatable: Boolean,
     val description: String,
-    val isFeatured: Boolean
+    val isFeatured: Boolean,
+    val productUrl: String = "",
+    val sourcePlatform: String? = null
 )
 
 internal fun validateRewardDraft(draft: RewardDraft): String? = when {
     draft.title.isBlank() -> "请输入奖励名称"
     draft.cost.toIntOrNull()?.let { it > 0 } != true -> "积分价格必须是正整数"
+    draft.productUrl.isNotBlank() -> runCatching {
+        RewardSourcePlatforms.normalizeUrl(draft.productUrl)
+    }.exceptionOrNull()?.message
     else -> null
 }
 
@@ -188,6 +194,13 @@ class RewardManageViewModel @Inject constructor(
             return
         }
         val confirmedFamilyId = familyId ?: return
+        val normalizedProductUrl = runCatching {
+            RewardSourcePlatforms.normalizeUrl(draft.productUrl)
+        }.getOrElse { error ->
+            _uiState.value = _uiState.value.copy(errorMessage = error.message ?: "商品链接格式无效")
+            return
+        }
+        val normalizedPlatform = RewardSourcePlatforms.normalizePlatform(normalizedProductUrl, draft.sourcePlatform)
         val reward = Reward(
             id = editing?.id.orEmpty(),
             familyId = confirmedFamilyId,
@@ -198,7 +211,9 @@ class RewardManageViewModel @Inject constructor(
             description = draft.description.trim().takeIf { it.isNotEmpty() },
             coverKey = editing?.coverKey ?: "gift",
             isFeatured = draft.isFeatured,
-            imagePath = if (_uiState.value.removeImage) null else editing?.imagePath
+            imagePath = if (_uiState.value.removeImage) null else editing?.imagePath,
+            productUrl = normalizedProductUrl,
+            sourcePlatform = normalizedPlatform
         )
         val selectedBytes = _uiState.value.selectedImageBytes
         val oldPath = editing?.imagePath
@@ -246,14 +261,50 @@ class RewardManageViewModel @Inject constructor(
         if (_uiState.value.isBusy) return
         _uiState.value = _uiState.value.copy(operatingRewardId = reward.id, errorMessage = null)
         viewModelScope.launch {
-            rewardRepository.setRewardActive(reward.id, familyId, active).fold(
-                onSuccess = { load(showLoading = false) },
-                onFailure = { error ->
-                    _uiState.value = _uiState.value.copy(errorMessage = saveError(error))
-                }
-            )
-            _uiState.value = _uiState.value.copy(operatingRewardId = null)
+            try {
+                rewardRepository.setRewardActive(reward.id, familyId, active).fold(
+                    onSuccess = { load(showLoading = false) },
+                    onFailure = { error ->
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        _uiState.value = _uiState.value.copy(errorMessage = saveError(error))
+                    }
+                )
+            } finally {
+                _uiState.value = _uiState.value.copy(operatingRewardId = null)
+            }
         }
+    }
+
+    fun delete(reward: Reward) {
+        val familyId = _uiState.value.familyId ?: return
+        if (_uiState.value.isBusy) return
+        _uiState.value = _uiState.value.copy(operatingRewardId = reward.id, errorMessage = null)
+        viewModelScope.launch {
+            try {
+                rewardRepository.deleteReward(reward.id, familyId).fold(
+                    onSuccess = { deletedImagePath ->
+                        if (!deletedImagePath.isNullOrBlank()) {
+                            rewardRepository.deleteRewardImage(familyId, deletedImagePath).onFailure {
+                                rememberCleanup(deletedImagePath)
+                                Log.w("RewardManage", "已删除奖励图片清理失败：$deletedImagePath", it)
+                            }
+                        }
+                        load(showLoading = false)
+                    },
+                    onFailure = { error ->
+                        if (error is kotlinx.coroutines.CancellationException) throw error
+                        _uiState.value = _uiState.value.copy(errorMessage = deleteError(error))
+                    }
+                )
+            } finally {
+                _uiState.value = _uiState.value.copy(operatingRewardId = null)
+            }
+        }
+    }
+
+    private fun deleteError(error: Throwable): String {
+        val detail = error.message?.takeIf { it.isNotBlank() } ?: "请检查网络后重试"
+        return "删除奖励失败：$detail"
     }
 
     private fun saveError(error: Throwable): String {
