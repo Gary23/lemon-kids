@@ -1064,10 +1064,13 @@ private fun RedemptionBagTabContent(
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                             row.forEach { redemption ->
                                 val reward = rewardById[redemption.rewardId]
+                                val effectiveImagePath = redemption.imagePath?.takeIf { it.isNotBlank() } ?: reward?.imagePath
+                                val effectiveImageUrl = state.redemptionImageUrls[redemption.id]
+                                    ?: state.imageUrls[redemption.rewardId]
                                 BagPendingCard(
                                     redemption = redemption,
-                                    imagePath = reward?.imagePath,
-                                    imageUrl = state.imageUrls[redemption.rewardId],
+                                    imagePath = effectiveImagePath,
+                                    imageUrl = effectiveImageUrl,
                                     actionsEnabled = actionsEnabled,
                                     onUse = { onUse(redemption.id) },
                                     onCancel = { onCancel(redemption.id) },
@@ -1088,6 +1091,10 @@ private fun RedemptionBagTabContent(
                             row.forEach { item ->
                                 item.redemption?.let { redemption ->
                                     val reward = rewardById[redemption.rewardId]
+                                    val effectiveImagePath = redemption.imagePath?.takeIf { it.isNotBlank() }
+                                        ?: reward?.imagePath
+                                    val effectiveImageUrl = state.redemptionImageUrls[redemption.id]
+                                        ?: state.imageUrls[redemption.rewardId]
                                     BagHistoryCard(
                                         title = redemption.title,
                                         subtitle = "消耗 ${redemption.cost} ★ · ${redemption.redeemedAt.take(10)}",
@@ -1099,8 +1106,8 @@ private fun RedemptionBagTabContent(
                                         statusBg = if (redemption.status == RewardRedemptionStatus.USED) LavenderSoft else SurfaceMuted,
                                         statusColor = if (redemption.status == RewardRedemptionStatus.USED) LavenderText else PlumSecondary,
                                         imageKey = redemption.rewardId,
-                                        imagePath = reward?.imagePath,
-                                        imageUrl = state.imageUrls[redemption.rewardId],
+                                        imagePath = effectiveImagePath,
+                                        imageUrl = effectiveImageUrl,
                                         onPreviewImage = onPreviewImage,
                                         modifier = Modifier.weight(1f)
                                     )

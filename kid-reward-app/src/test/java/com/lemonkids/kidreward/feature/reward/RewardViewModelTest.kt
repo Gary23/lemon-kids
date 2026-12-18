@@ -6,6 +6,8 @@ import com.lemonkids.shared.model.ChildPointsSummary
 import com.lemonkids.shared.model.PointAdjustmentResult
 import com.lemonkids.shared.model.PointRecord
 import com.lemonkids.shared.model.Reward
+import com.lemonkids.shared.model.RewardRedemption
+import com.lemonkids.shared.model.RewardRedemptionStatus
 import com.lemonkids.shared.model.RewardSnapshot
 import com.lemonkids.shared.model.User
 import com.lemonkids.shared.repository.AuthRepository
@@ -65,10 +67,16 @@ class RewardViewModelTest {
     ) : RewardRepository {
         var snapshotCalls = 0
         var pointsRefreshes = 0
+        val signedPaths = mutableListOf<String>()
 
         override suspend fun getRewardSnapshot(familyId: String, childId: String): Result<RewardSnapshot> {
             snapshotCalls++
             return if (responses.size > 1) responses.removeFirst() else responses.first()
+        }
+
+        override suspend fun createRewardImageUrl(familyId: String, imagePath: String): Result<String> {
+            signedPaths += imagePath
+            return Result.success("signed:$imagePath")
         }
 
         override fun requestPointsRefresh() {
@@ -81,7 +89,6 @@ class RewardViewModelTest {
         override suspend fun updateReward(reward: Reward): Result<Unit> = error("unused")
         override suspend fun uploadRewardImage(familyId: String, jpegBytes: ByteArray): Result<String> = error("unused")
         override suspend fun deleteRewardImage(familyId: String, imagePath: String): Result<Unit> = error("unused")
-        override suspend fun createRewardImageUrl(familyId: String, imagePath: String): Result<String> = error("unused")
         override suspend fun setRewardActive(rewardId: String, familyId: String, active: Boolean): Result<Unit> = error("unused")
         override suspend fun deleteReward(rewardId: String, familyId: String): Result<String?> = error("unused")
         override suspend fun getChildPointsSummary(childId: String): Result<ChildPointsSummary> = error("unused")
@@ -205,5 +212,71 @@ class RewardViewModelTest {
         advanceUntilIdle()
         assertEquals(2, repo.snapshotCalls)
         assertEquals("奖励读取失败，请稍后重试；若持续失败，请反馈日志", vm.uiState.value.error)
+    }
+
+    @Test fun refreshSignsDeletedAndActiveRewardImagesWithoutDuplicateSigning() = runTest {
+        val snap = RewardSnapshot(
+            rewards = listOf(
+                Reward(id = "r1", familyId = "family-1", title = "活跃奖励", cost = 10, imagePath = "family-1/a.jpg")
+            ),
+            redemptions = listOf(
+                RewardRedemption(
+                    id = "d-deleted",
+                    familyId = "family-1",
+                    childId = "child-1",
+                    rewardId = "r-deleted",
+                    title = "已删奖励",
+                    cost = 20,
+                    repeatable = true,
+                    status = RewardRedemptionStatus.HELD,
+                    redeemedAt = "2026-12-18T08:00:00Z",
+                    imagePath = "family-1/deleted.jpg"
+                ),
+                RewardRedemption(
+                    id = "d-active-1",
+                    familyId = "family-1",
+                    childId = "child-1",
+                    rewardId = "r1",
+                    title = "活跃奖励",
+                    cost = 10,
+                    repeatable = true,
+                    status = RewardRedemptionStatus.USED,
+                    redeemedAt = "2026-12-18T08:05:00Z",
+                    usedAt = "2026-12-18T09:00:00Z",
+                    imagePath = "family-1/a.jpg"
+                ),
+                RewardRedemption(
+                    id = "d-active-2",
+                    familyId = "family-1",
+                    childId = "child-1",
+                    rewardId = "r1",
+                    title = "活跃奖励",
+                    cost = 10,
+                    repeatable = true,
+                    status = RewardRedemptionStatus.CANCELLED,
+                    redeemedAt = "2026-12-18T08:10:00Z",
+                    cancelledAt = "2026-12-18T09:10:00Z",
+                    imagePath = "family-1/a.jpg"
+                )
+            ),
+            unavailableOneTimeIds = emptySet(),
+            legacyRedemptions = emptyList(),
+            balance = 30,
+            monthlyEarned = 30
+        )
+        val repo = FakeRewardRepository(ArrayDeque(listOf(Result.success(snap))))
+        val vm = createViewModel(repo)
+        advanceUntilIdle()
+
+        assertEquals(mapOf("r1" to "signed:family-1/a.jpg"), vm.uiState.value.imageUrls)
+        assertEquals(
+            mapOf(
+                "d-deleted" to "signed:family-1/deleted.jpg",
+                "d-active-1" to "signed:family-1/a.jpg",
+                "d-active-2" to "signed:family-1/a.jpg"
+            ),
+            vm.uiState.value.redemptionImageUrls
+        )
+        assertEquals(listOf("family-1/a.jpg", "family-1/deleted.jpg").sorted(), repo.signedPaths.sorted())
     }
 }

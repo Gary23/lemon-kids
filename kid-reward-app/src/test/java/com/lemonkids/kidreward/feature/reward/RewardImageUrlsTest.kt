@@ -1,6 +1,8 @@
 package com.lemonkids.kidreward.feature.reward
 
 import com.lemonkids.shared.model.Reward
+import com.lemonkids.shared.model.RewardRedemption
+import com.lemonkids.shared.model.RewardRedemptionStatus
 import com.lemonkids.shared.model.RewardSnapshot
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -62,4 +64,90 @@ class RewardImageUrlsTest {
         assertEquals(mapOf("featured" to "signed:family-a/featured.jpg"), urls)
         assertEquals(setOf("family-a/featured.jpg", "family-a/broken.jpg", "family-a/thrown.jpg"), signedPaths.toSet())
     }
+
+    @Test fun keepsOnlyMatchingUnexpiredRedemptionImageUrls() {
+        val previous = mapOf(
+            "d-same" to RewardImageEntry("family-a", "family-a/same.jpg", "same-url", 1_000),
+            "d-changed" to RewardImageEntry("family-a", "family-a/old.jpg", "old-url", 1_000),
+            "d-expired" to RewardImageEntry("family-a", "family-a/expired.jpg", "expired-url", -600_000),
+            "d-other" to RewardImageEntry("family-b", "family-b/other.jpg", "other-url", 1_000)
+        )
+        val snapshot = RewardSnapshot(
+            rewards = emptyList(),
+            redemptions = listOf(
+                redemption("d-same", "r1", "family-a", "family-a/same.jpg"),
+                redemption("d-changed", "r2", "family-a", "family-a/new.jpg"),
+                redemption("d-expired", "r3", "family-a", "family-a/expired.jpg"),
+                redemption("d-other", "r4", "family-a", "family-a/other.jpg")
+            ),
+            unavailableOneTimeIds = emptySet(),
+            legacyRedemptions = emptyList(),
+            balance = 10,
+            monthlyEarned = 10
+        )
+
+        assertEquals(
+            mapOf("d-same" to previous.getValue("d-same")),
+            retainRedemptionImageEntries("family-a", snapshot, previous, 2_000)
+        )
+        assertEquals(
+            emptyMap<String, RewardImageEntry>(),
+            retainRedemptionImageEntries("family-a", snapshot, previous, 601_000)
+        )
+    }
+
+    @Test fun resolvesDeletedAndReplacedRedemptionSnapshotsWithPathDeduplication() = runBlocking {
+        val snapshot = RewardSnapshot(
+            rewards = listOf(
+                Reward(id = "r-edited", familyId = "family-a", imagePath = "family-a/new.jpg")
+            ),
+            redemptions = listOf(
+                redemption("d-deleted", "r-deleted", "family-a", "family-a/deleted.jpg"),
+                redemption("d-old-version", "r-edited", "family-a", "family-a/old.jpg"),
+                redemption("d-fallback", "r-edited", "family-a", null),
+                redemption("d-dup", "r-deleted", "family-a", "family-a/deleted.jpg"),
+                redemption("d-broken", "r-broken", "family-a", "family-a/broken.jpg"),
+                redemption("d-other-family", "r-other", "family-b", "family-b/other.jpg")
+            ),
+            unavailableOneTimeIds = emptySet(),
+            legacyRedemptions = emptyList(),
+            balance = 50,
+            monthlyEarned = 50
+        )
+        val signedCalls = mutableListOf<String>()
+
+        val urls = resolveRedemptionImageUrls("family-a", snapshot) { family, path ->
+            assertEquals("family-a", family)
+            signedCalls += path
+            if (path.endsWith("broken.jpg")) Result.failure(IllegalStateException("unavailable"))
+            else Result.success("signed:$path")
+        }
+
+        assertEquals(
+            mapOf(
+                "d-deleted" to "signed:family-a/deleted.jpg",
+                "d-old-version" to "signed:family-a/old.jpg",
+                "d-fallback" to "signed:family-a/new.jpg",
+                "d-dup" to "signed:family-a/deleted.jpg"
+            ),
+            urls
+        )
+        assertEquals(
+            listOf("family-a/deleted.jpg", "family-a/old.jpg", "family-a/new.jpg", "family-a/broken.jpg").sorted(),
+            signedCalls.sorted()
+        )
+    }
+
+    private fun redemption(id: String, rewardId: String, familyId: String, imagePath: String?) = RewardRedemption(
+        id = id,
+        familyId = familyId,
+        childId = "child-1",
+        rewardId = rewardId,
+        title = id,
+        cost = 10,
+        repeatable = true,
+        status = RewardRedemptionStatus.HELD,
+        redeemedAt = "2026-12-18T08:00:00Z",
+        imagePath = imagePath
+    )
 }
