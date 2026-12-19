@@ -13,9 +13,11 @@ import org.junit.Test
 
 class ReadingEvaluationRulesTest {
     @Test fun practiceRequirementsUseOneCorrectReadingPerWordAndSentence() {
-        assertEquals(3, ReadingTarget("task", "character", "花").requiredCorrectReadings())
+        assertEquals(2, ReadingTarget("task", "character", "花").requiredCorrectReadings())
         assertEquals(1, ReadingTarget("task", "word", "花朵").requiredCorrectReadings())
         assertEquals(1, ReadingTarget("task", "sentence", "花开了。").requiredCorrectReadings())
+        assertEquals(1, ReadingTarget("known", "character", "花",
+            contentSource = ReadingContentSource.RECOGNIZED).requiredCorrectReadings())
         assertEquals(1, ReadingTarget("known", "word", "花朵",
             contentSource = ReadingContentSource.RECOGNIZED).requiredCorrectReadings())
     }

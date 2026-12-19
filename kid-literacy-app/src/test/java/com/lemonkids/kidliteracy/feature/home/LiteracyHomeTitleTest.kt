@@ -20,7 +20,7 @@ class LiteracyHomeTitleTest {
         val groups = characters.toKnownGroups()
         assertEquals(listOf(1, 2, 3), groups.map { it.groupNumber })
         assertEquals(listOf(LocalDate.of(2026, 11, 10), LocalDate.of(2026, 11, 9)), groups.first().recognizedDates)
-        assertEquals(listOf(2, 2, 1), groups.map { it.recognizedCharacterRequiredReadings })
+        assertEquals(listOf(1, 1, 1), groups.map { it.recognizedCharacterRequiredReadings })
     }
 
     @Test
@@ -111,7 +111,7 @@ class LiteracyHomeTitleTest {
             ),
             groups.map { it.recognizedDates }
         )
-        assertEquals(listOf(2, 2, 1), groups.map { it.recognizedCharacterRequiredReadings })
+        assertEquals(listOf(1, 1, 1), groups.map { it.recognizedCharacterRequiredReadings })
     }
 
     @Test
@@ -158,7 +158,7 @@ class LiteracyHomeTitleTest {
             listOf(LocalDate.of(2026, 11, 10), LocalDate.of(2026, 11, 9)),
             groups.first().recognizedDates
         )
-        assertEquals(listOf(2, 2, 1), groups.map { it.recognizedCharacterRequiredReadings })
+        assertEquals(listOf(1, 1, 1), groups.map { it.recognizedCharacterRequiredReadings })
     }
 
     @Test
@@ -212,7 +212,7 @@ class LiteracyHomeTitleTest {
             val groups = characters.toKnownGroups(invalid)
             assertEquals("limit=$invalid", 3, groups.size)
             assertTrue("limit=$invalid", groups.all { it.characters.size == 6 })
-            assertEquals("limit=$invalid", listOf(2, 2, 1), groups.map { it.recognizedCharacterRequiredReadings })
+            assertEquals("limit=$invalid", listOf(1, 1, 1), groups.map { it.recognizedCharacterRequiredReadings })
         }
     }
 

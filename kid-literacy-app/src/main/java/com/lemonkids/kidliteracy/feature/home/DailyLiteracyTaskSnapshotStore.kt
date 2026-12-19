@@ -2,7 +2,6 @@ package com.lemonkids.kidliteracy.feature.home
 
 import android.content.Context
 import com.lemonkids.shared.model.ChildLiteracyCharacter
-import com.lemonkids.shared.model.LiteracyExample
 import com.lemonkids.shared.model.LiteracySettingsRules
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.text.SimpleDateFormat
@@ -78,11 +77,7 @@ class DailyLiteracyTaskSnapshotStore @Inject constructor(
         if (childId.isBlank()) return null
         val today = today()
         getToday(childId)?.let { snapshot ->
-            // 学习任务的字、词、句与顺序当天固定，但 TTS 是异步生成的。必须用服务端
-            // 最新的 URL/版本刷新快照，否则早于音频生成创建的当天任务会一直走系统 TTS。
-            return snapshot.withFreshAudio(candidates).limitCharacters(maxCharacters).also { refreshed ->
-                if (refreshed != snapshot) write(childId, refreshed)
-            }
+            return snapshot.limitCharacters(maxCharacters)
         }
         if (candidates.isEmpty()) return null
 
@@ -142,37 +137,3 @@ private fun DailyLiteracyTaskSnapshot.limitCharacters(maxCharacters: Int?): Dail
         completedCharacterIds = completedCharacterIds.intersect(displayedCharacters.map { it.id }.toSet())
     )
 }
-
-/** 仅同步异步生成的音频元数据，不改变已冻结的教学文本、排序和完成状态。 */
-private fun DailyLiteracyTaskSnapshot.withFreshAudio(
-    candidates: List<ChildLiteracyCharacter>
-): DailyLiteracyTaskSnapshot {
-    val latestById = candidates.associateBy { it.id }
-    return copy(
-        characters = characters.map { cached ->
-            val latest = latestById[cached.id] ?: return@map cached
-            cached.copy(
-                characterAudioUrl = latest.characterAudioUrl,
-                characterAudioVersion = latest.characterAudioVersion,
-                characterAudioHash = latest.characterAudioHash,
-                words = cached.words.refreshAudioFrom(latest.words),
-                sentences = cached.sentences.refreshAudioFrom(latest.sentences)
-            )
-        }
-    )
-}
-
-/** 文本仍以当天任务快照为准；同一位置且文本一致时才采纳服务端的音频版本。 */
-private fun List<LiteracyExample>.refreshAudioFrom(latest: List<LiteracyExample>): List<LiteracyExample> =
-    mapIndexed { index, cached ->
-        latest.getOrNull(index)
-            ?.takeIf { it.text == cached.text }
-            ?.let {
-                cached.copy(
-                    audioUrl = it.audioUrl,
-                    audioVersion = it.audioVersion,
-                    audioHash = it.audioHash
-                )
-            }
-            ?: cached
-    }

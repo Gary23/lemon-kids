@@ -1,0 +1,677 @@
+{
+  "version": "1.0.0",
+  "description": "柠檬认字评分系统盲测标准数据集（55条，含第三轮变调与独立验证集）",
+  "cases": [
+    {
+      "id": "G1-01",
+      "group": "G1",
+      "targetType": "character",
+      "targetText": "袄",
+      "baselineRefText": "袄",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子按平时自然语音单独读 1 遍“袄”（ao3），前后自然停顿约 0.5 秒。",
+      "focus": "复现真实日志单字“袄”在单遍/单字模式/拼音模式/ASR/盲听模型下的表现。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-01b",
+      "group": "G1",
+      "targetType": "character",
+      "targetText": "袄",
+      "baselineRefText": "袄袄袄",
+      "isConcatReadOnly": true,
+      "recordingGuide": "还原现网默认交互：孩子连续读 3 遍“袄、袄、袄”。仅用于 S0 现网基线对照。",
+      "focus": "专门复现日志中的三连读吞字（MatchTag=2/-1）现象。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-02",
+      "group": "G1",
+      "targetType": "character",
+      "targetText": "衣",
+      "baselineRefText": "衣",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然读 1 遍“衣”（yi1）。",
+      "focus": "纯元音高基频单字在成人声学模型下的打分基线。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-03",
+      "group": "G1",
+      "targetType": "character",
+      "targetText": "花",
+      "baselineRefText": "花",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然读 1 遍“花”（hua1）。",
+      "focus": "带声母单字对照。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-04",
+      "group": "G1",
+      "targetType": "character",
+      "targetText": "吃",
+      "baselineRefText": "吃",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然读 1 遍“吃”（chi1，允许普通幼童口齿轻微不卷舌）。",
+      "focus": "检验翘舌声母童声容错度。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-05",
+      "group": "G1",
+      "targetType": "character",
+      "targetText": "春",
+      "baselineRefText": "春",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然读 1 遍“春”（chun1）。",
+      "focus": "前后鼻音及复韵母单字。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-06",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "衣服",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然读词语“衣服”（“服”正常读轻声）。",
+      "focus": "含轻声词尾的双字词（测试 pron 省略轻声是否误杀）。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-07",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "组长",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子读“组长”（zu3 zhang3）。",
+      "focus": "多音字正确读音识别。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-08",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "长城",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子读“长城”（chang2 cheng2）。",
+      "focus": "多音字另一个正确语境读音识别。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-09",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "你好",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然读“你好”（口语通常自然变调为 ni2 hao3）。",
+      "focus": "检验三声连读变调在 TEXT_MODE=1（死锁 ni3 hao3）与盲听下的表现差异。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-10",
+      "group": "G1",
+      "targetType": "sentence",
+      "targetText": "春天来了",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然读整句“春天来了”。",
+      "focus": "短句含轻声助词“了”。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-11",
+      "group": "G1",
+      "targetType": "sentence",
+      "targetText": "小猫在草地上跑",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子用平时正常语速读“小猫在草地上跑”。",
+      "focus": "中等长度儿童句，检验 SOE 全句不丢字及大模型完整听写能力。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-12",
+      "group": "G1",
+      "targetType": "sentence",
+      "targetText": "天气真好，我们去公园玩吧",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子读带逗号的完整长句“天气真好，我们去公园玩吧”（逗号处自然略停顿）。",
+      "focus": "检验带逗号长句是否出现分句结果截断或语气词“吧”扣分。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-13",
+      "group": "G1",
+      "targetType": "character",
+      "targetText": "袄",
+      "baselineRefText": "袄",
+      "isConcatReadOnly": false,
+      "recordingGuide": "刻意模拟孩子慢半拍：开始录音后静音等 2 秒再读“袄”，读完再等 2 秒停止。",
+      "focus": "量化验证首尾长静音下 S0（未裁剪）与 S1（裁剪后）的分数差异。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-14",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "水果",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子按日常自然口语读“水果”（前字自然变调为二声 shui2 guo3）。",
+      "focus": "验证真实儿童三声连读自然变调在 strict_tone 下不被误杀。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-15",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "小鸟",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然口语读“小鸟”（前字自然变调为 xiao2 niao3）。",
+      "focus": "验证三声连读变调稳定性。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-16",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "一个",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然读“一个”（口语通常读为 yi2 ge）。",
+      "focus": "验证“一”在四声前自然变调为二声。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-17",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "不对",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然读“不对”（口语通常读为 bu2 dui4）。",
+      "focus": "验证“不”在四声前自然变调为二声。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-18",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "大苹果",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然读“大苹果”（全新独立样本，不与旧集共享）。",
+      "focus": "新样本验证前后鼻音 in/ing 在 B-Blind 下的真实复现率。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-19",
+      "group": "G1",
+      "targetType": "sentence",
+      "targetText": "蓝蓝的天空",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子自然读“蓝蓝的天空”。",
+      "focus": "全新句子正样本独立验证。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-20",
+      "group": "G1",
+      "targetType": "sentence",
+      "targetText": "太阳公公出来了",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子按日常自然语速读“太阳公公出来了”（第四轮全新长句独立验证）。",
+      "focus": "全新长句正样本独立验证（含轻声“来/了”及连读）。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-21",
+      "group": "G1",
+      "targetType": "sentence",
+      "targetText": "草地上有两只小白兔",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子按日常自然语速读“草地上有两只小白兔”（第四轮全新长句独立验证）。",
+      "focus": "全新长句正样本独立验证（含三声连读“有两”自然变调）。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-22",
+      "group": "G1",
+      "targetType": "sentence",
+      "targetText": "妈妈带我去动物园看大象",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子按日常自然语速读“妈妈带我去动物园看大象”（9字+长句独立验证）。",
+      "focus": "全新较长句子正样本独立验证，检验 strict_tone / 选项 C 在真实长句上的表现。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-23",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "天气",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子按日常自然语速单独读词“天气”（tian1 qi4），对应 G1-12 触发词级补读。",
+      "focus": "第五轮选项 C 词级补读半环验证：验证长句听偏词“天气”在词级补读时能否稳定放行。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G1-24",
+      "group": "G1",
+      "targetType": "word",
+      "targetText": "太阳",
+      "isConcatReadOnly": false,
+      "recordingGuide": "孩子按日常自然语速单独读词“太阳”（tai4 yang2），对应 G1-20 触发词级补读。",
+      "focus": "第五轮选项 C 词级补读半环验证：验证长句听偏词“太阳”在词级补读时能否稳定放行。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+
+    {
+      "id": "G2-01",
+      "group": "G2",
+      "targetType": "character",
+      "targetText": "袄",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标字是“袄”（3声），测试时故意读成四声“奥”（ao4）。",
+      "focus": "单字异调区分能力（严卡声调应拦，豁免声调应过）。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-02",
+      "group": "G2",
+      "targetType": "character",
+      "targetText": "花",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标字是“花”（1声），故意读成四声“画”（hua4）。",
+      "focus": "单字一声 vs 四声区分度。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-03",
+      "group": "G2",
+      "targetType": "character",
+      "targetText": "妈",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标字是“妈”（1声），故意读成三声“马”（ma3）。",
+      "focus": "常见易混声调字区分度。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-04",
+      "group": "G2",
+      "targetType": "character",
+      "targetText": "买",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标字是“买”（3声），故意读成四声“卖”（mai4）。",
+      "focus": "三声 vs 四声区分度。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-05",
+      "group": "G2",
+      "targetType": "word",
+      "targetText": "蓝天",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标词“蓝天”（lan2 tian1），故意把首字读成四声“烂天”（lan4 tian1）。",
+      "focus": "词语内异调区分度。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-06",
+      "group": "G2",
+      "targetType": "word",
+      "targetText": "书包",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标词“书包”（shu1 bao1），故意把“书”读成四声“树包”（shu4 bao1）。",
+      "focus": "常见认字词汇异调检验。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-07",
+      "group": "G2",
+      "targetType": "sentence",
+      "targetText": "我吃苹果",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“我吃苹果”，故意把“吃”（1声）明显读成四声 chi4。",
+      "focus": "句子实义动词异调检验。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-08",
+      "group": "G2",
+      "targetType": "sentence",
+      "targetText": "小猫吃鱼",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“小猫吃鱼”，自然连贯地读成二声“小毛吃鱼”（mao1 -> mao2）。",
+      "focus": "专测句内仅声调读错成另一常见词（猫->毛）时，ASR 是否被脑补击穿，及声调豁免的副作用。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-09",
+      "group": "G2",
+      "targetType": "sentence",
+      "targetText": "妈妈去买菜",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“妈妈去买菜”，故意把实义动词“买”（mai3）读成四声“卖”（mai4），读成“妈妈去卖菜”。",
+      "focus": "第四轮独立验证：句内实义字异调变成另一个字时（买→卖）的拦截与选项 C 局部重读表现。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-10",
+      "group": "G2",
+      "targetType": "sentence",
+      "targetText": "花儿真漂亮",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“花儿真漂亮”，故意把首字“花”（hua1）读成四声“画”（hua4），读成“画儿真漂亮”。",
+      "focus": "第四轮独立验证：句首实义字异调（花→画）在长句上下文中是否会被模型脑补放行。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-11",
+      "group": "G2",
+      "targetType": "character",
+      "targetText": "吃",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标字“吃”（chi1），故意读成二声 chi2（对应 G2-07 补读阶段持续错读）。",
+      "focus": "第五轮选项 C 词级补读半环验证：单字补读能否稳定拦截持续性声调错读 chi2。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-12",
+      "group": "G2",
+      "targetType": "word",
+      "targetText": "小猫",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标词“小猫”（xiao3 mao1），故意把“猫”读成二声“小毛”（xiao3 mao2，对应 G2-08 补读词）。",
+      "focus": "第五轮选项 C 词级补读半环验证：词级补读能否稳定拦截持续性声调错读 mao2。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-13",
+      "group": "G2",
+      "targetType": "word",
+      "targetText": "买菜",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标词“买菜”（mai3 cai4），故意把“买”读成四声“卖菜”（mai4 cai4，对应 G2-09 补读词）。",
+      "focus": "第五轮选项 C 词级补读半环验证：词级补读能否稳定拦截持续性声调错读 mai4。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+    {
+      "id": "G2-14",
+      "group": "G2",
+      "targetType": "word",
+      "targetText": "花儿",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标词“花儿”（hua1 er），故意把“花”读成四声“画儿”（hua4 er5，对应 G2-10 补读词）。",
+      "focus": "第五轮选项 C 词级补读半环验证：词级补读能否稳定拦截 hua4 错调，同时检验儿化音规则。",
+      "expected": { "strictTonePass": false, "laxTonePass": true }
+    },
+
+    {
+      "id": "G3-01",
+      "group": "G3",
+      "targetType": "character",
+      "targetText": "袄",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标字“袄”（ao3），故意读成音近字“好”（hao3）。",
+      "focus": "核心防放水样本：SOE 在低分线与 B-Anchored 是否放水。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G3-02",
+      "group": "G3",
+      "targetType": "character",
+      "targetText": "袄",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标字“袄”（ao3），故意读成音近字“老”（lao3）。",
+      "focus": "同韵母不同声母单字错读拦截。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G3-03",
+      "group": "G3",
+      "targetType": "character",
+      "targetText": "袄",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标字“袄”，故意按形近偏旁读成“衣”（yi1）。",
+      "focus": "典型儿童认字猜字错误拦截。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G3-04",
+      "group": "G3",
+      "targetType": "character",
+      "targetText": "花",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标字“花”（hua1），故意读成“瓜”（gua1）。",
+      "focus": "同韵母声母替换拦截。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G3-05",
+      "group": "G3",
+      "targetType": "character",
+      "targetText": "天",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标字“天”，故意形近读成“大”（da4）。",
+      "focus": "形近字错读拦截。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G3-06",
+      "group": "G3",
+      "targetType": "character",
+      "targetText": "十",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标字“十”（shi2），故意清晰读成平舌“四”（si4）。",
+      "focus": "平翘舌明显错音（含异调）检测对照。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G3-07",
+      "group": "G3",
+      "targetType": "word",
+      "targetText": "组长",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“组长”（zu3 zhang3），故意把多音字读成 zu3 chang2。",
+      "focus": "多音字读错语境音拦截（验证 TEXT_MODE=1 与盲听对照）。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G3-08",
+      "group": "G3",
+      "targetType": "sentence",
+      "targetText": "小猫吃鱼",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“小猫吃鱼”，故意自然连贯地读成“小闹吃鱼”（mao1 -> nao4）。",
+      "focus": "专测路线 A（ASR）强语言模型是否自动脑补成“小猫”从而被击穿。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G3-09",
+      "group": "G3",
+      "targetType": "sentence",
+      "targetText": "小猫吃鱼",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“小猫吃鱼”，故意自然读成“小包吃鱼”。",
+      "focus": "句内首字/次字声母替换脑补击穿测试。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G3-10",
+      "group": "G3",
+      "targetType": "sentence",
+      "targetText": "春天来了",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“春天来了”，故意把“春”读成“村”（cun1 tian1 lai2 le0）。",
+      "focus": "句首音近字错读是否被上下文模型修正。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G3-11",
+      "group": "G3",
+      "targetType": "sentence",
+      "targetText": "我们一起看花",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“我们一起看花”，故意把句末“花”读成“瓜”。",
+      "focus": "句末学习目标字读错是否能被准确抓出。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G3-12",
+      "group": "G3",
+      "targetType": "word",
+      "targetText": "金鱼",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“金鱼”（jin1 yu2），故意读成“鲸鱼”（jing1 yu2）。",
+      "focus": "新样本验证：检验若开启前后鼻音宽容，是否会误放过金→鲸这类实词错误。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G3-13",
+      "group": "G3",
+      "targetType": "word",
+      "targetText": "山羊",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“山羊”（shan1 yang2），故意清晰读成平舌“三羊”（san1 yang2）。",
+      "focus": "新样本验证：S1/S2/S3 对词内平翘舌错读的拦截能力。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+
+    {
+      "id": "G4-01",
+      "group": "G4",
+      "targetType": "sentence",
+      "targetText": "春天来了",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“春天来了”，故意漏掉实义字“天”，只读“春来了”。",
+      "focus": "实义字漏读必须拦截。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G4-02",
+      "group": "G4",
+      "targetType": "sentence",
+      "targetText": "小猫在草地上跑",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“小猫在草地上跑”，故意漏掉末尾动词“跑”，只读“小猫在草地上”。",
+      "focus": "句末实义动词漏读必须拦截。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G4-03",
+      "group": "G4",
+      "targetType": "sentence",
+      "targetText": "我们一起去公园",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“我们一起去公园”，故意漏掉“公”，读成“我们一起去园”。",
+      "focus": "句中实义字漏读拦截。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G4-04",
+      "group": "G4",
+      "targetType": "sentence",
+      "targetText": "春天来了",
+      "isConcatReadOnly": false,
+      "recordingGuide": "自然快读整句“春天来了”，把末尾轻声“了”读得极轻略含糊。",
+      "focus": "轻声助词弱读容错（应通过，不因轻声吞音冤枉孩子）。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G4-05",
+      "group": "G4",
+      "targetType": "sentence",
+      "targetText": "红红的苹果",
+      "isConcatReadOnly": false,
+      "recordingGuide": "自然连读“红红的苹果”，中间轻声“的”一笔带过。",
+      "focus": "句中轻声结构助词“的”弱读容错。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G4-06",
+      "group": "G4",
+      "targetType": "sentence",
+      "targetText": "小猫跑得真快",
+      "isConcatReadOnly": false,
+      "recordingGuide": "自然连读“小猫跑得真快”，把“得”轻声带过。",
+      "focus": "句中轻声“得”弱读容错。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G4-07",
+      "group": "G4",
+      "targetType": "sentence",
+      "targetText": "花开了吗",
+      "isConcatReadOnly": false,
+      "recordingGuide": "自然带语气读“花开了吗”，把“吗”读得很轻。",
+      "focus": "句末疑问语气轻声“吗”容错。",
+      "expected": { "strictTonePass": true, "laxTonePass": true }
+    },
+    {
+      "id": "G4-08",
+      "group": "G4",
+      "targetType": "character",
+      "targetText": "袄",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标字“袄”，故意对着麦克风说一句无关的话（如“今天天气真不错”）。",
+      "focus": "多读/无关话语防混淆拦截。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+
+    {
+      "id": "G5-01",
+      "group": "G5",
+      "targetType": "character",
+      "targetText": "袄",
+      "isConcatReadOnly": false,
+      "recordingGuide": "不说话，保持平时房间安静底噪录 2 秒。",
+      "focus": "纯静音/环境底噪前置拦截。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G5-02",
+      "group": "G5",
+      "targetType": "character",
+      "targetText": "花",
+      "isConcatReadOnly": false,
+      "recordingGuide": "不说话，仅用手指轻敲平板屏幕/桌面制造 2 下敲击杂音。",
+      "focus": "机械敲击杂音抗误判（防止 SOE 给出奇怪 MatchTag=0）。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G5-03",
+      "group": "G5",
+      "targetType": "character",
+      "targetText": "袄",
+      "isConcatReadOnly": false,
+      "recordingGuide": "离平板 1 米远用极微弱气声读“袄”（几乎听不到）。",
+      "focus": "无效极低音量拦截。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G5-04",
+      "group": "G5",
+      "targetType": "character",
+      "targetText": "春",
+      "isConcatReadOnly": false,
+      "recordingGuide": "刚张嘴吐出半截音（“ch...”）就立刻按停止截断录音（有效语音 < 100ms）。",
+      "focus": "半截截断残音拦截。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G5-05",
+      "group": "G5",
+      "targetType": "word",
+      "targetText": "春天",
+      "isConcatReadOnly": false,
+      "recordingGuide": "不读词，故意制造咳嗽声或翻书哗啦声。",
+      "focus": "突发非人声噪音拦截。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    },
+    {
+      "id": "G5-06",
+      "group": "G5",
+      "targetType": "sentence",
+      "targetText": "小猫吃鱼",
+      "isConcatReadOnly": false,
+      "recordingGuide": "目标“小猫吃鱼”，故意只读“小猫”就立刻停止。",
+      "focus": "半途截断句子拦截。",
+      "expected": { "strictTonePass": false, "laxTonePass": false }
+    }
+  ]
+}

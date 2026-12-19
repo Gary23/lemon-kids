@@ -12,6 +12,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.runtime.mutableFloatStateOf
+import com.lemonkids.kidliteracy.feature.reading.AudioCaptureController
+import com.lemonkids.kidliteracy.feature.reading.CloudReadingDecision
+import com.lemonkids.kidliteracy.feature.reading.FocusedReadingStageDialog
+import com.lemonkids.kidliteracy.feature.reading.FocusedReadingStagePanel
+import com.lemonkids.kidliteracy.feature.reading.ReadingStageItem
 import com.lemonkids.kidliteracy.ui.components.*
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
@@ -34,7 +40,12 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -216,7 +227,7 @@ import com.tencent.cloud.soe.listener.TAIListener
 @HiltAndroidApp
 class LemonLiteracyApplication : android.app.Application()
 
-private enum class Page { HOME, PROFILE, KNOWN, PENDING, LIBRARY, HELPED, PARENT_PASSES }
+private enum class Page { HOME, STUDY, KNOWN, PENDING, LIBRARY, HELPED, PARENT_PASSES }
 
 /** ISO 216 A4 纸张的宽高比：1 : √2。 */
 private const val A4_PAPER_WIDTH_TO_HEIGHT = 0.70710677f
@@ -399,16 +410,23 @@ private fun SessionRecoveryDialog(
 
 @Composable
 private fun BindingLoadingScreen() {
-    Box(
-        modifier = Modifier.fillMaxSize().background(Background),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+    GardenPageScaffold {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0x520E2A58), Color(0x70081A38))
+                    )
+                )
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
         ) {
-            CircularProgressIndicator(color = Sky)
-            Text("正在准备认字小麦田…", color = Ink, fontWeight = FontWeight.Bold)
+            ZootopiaLoadingCard(
+                badgeText = "★ ZPD 执勤准备中",
+                title = "朱迪和尼克正在准备动物城…",
+                subtitle = "小警官请稍等，马上开启认字之旅 ✨"
+            )
         }
     }
 }
@@ -419,6 +437,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
     var recordingTarget by remember { mutableStateOf<ReadingTarget?>(null) }
     var pendingRecordingTarget by remember { mutableStateOf<ReadingTarget?>(null) }
     var selectedStudyCharacter by remember { mutableStateOf<SelectedStudyCharacter?>(null) }
+    var pendingAutoListenCharacterId by remember(userId) { mutableStateOf<String?>(null) }
     var showGenerateLiteracyTasksDialog by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     val homeViewModel: LiteracyHomeViewModel = hiltViewModel()
@@ -431,6 +450,10 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
     var practiceProgress by remember(userId) { mutableStateOf(practiceProgressStore.snapshot()) }
     var completedTaskCharacterIds by remember(userId) { mutableStateOf(emptySet<String>()) }
     var completingTaskCharacterIds by remember(userId) { mutableStateOf(emptySet<String>()) }
+    var readingEvalMode by remember(userId) { mutableStateOf("blind_llm") }
+    LaunchedEffect(userId) {
+        readingEvalMode = readingEvaluationViewModel.resolveReadingEvalMode()
+    }
 
     fun isTaskCharacterCompleted(literacyCharacterId: String): Boolean =
         literacyCharacterId in completedTaskCharacterIds ||
@@ -595,11 +618,35 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
     }
 
     fun playPointReading(target: ReadingTarget, fallbackText: String) {
-        // 每次点读都会先停掉系统 TTS；MP3 失败时播放器才会单次回调重新启用 TTS。
+        // 每次点读都会先停掉系统 TTS 与上一条在途合成请求，防止快速连按串音。
         pendingSpeech = null
         tts.stop()
-        literacyAudioPlayer.play(target.audioUrl, target.audioVersion) {
-            speakWithContext(fallbackText)
+        val spokenText = if (target.targetType == "word") fallbackText else target.displayText
+        val token = literacyAudioPlayer.beginRequest()
+        val cachedFile = literacyAudioPlayer.cachedFile(target.targetType, spokenText)
+        if (cachedFile != null) {
+            literacyAudioPlayer.playFile(cachedFile, expectedToken = token, label = spokenText) {
+                if (literacyAudioPlayer.isCurrentToken(token)) speakWithContext(fallbackText)
+            }
+            return
+        }
+        scope.launch {
+            val synthesized = kotlinx.coroutines.withTimeoutOrNull(6_500L) {
+                readingEvaluationViewModel.synthesizePointReadingAudio(target, spokenText)
+            }?.getOrNull()
+            if (!literacyAudioPlayer.isCurrentToken(token)) return@launch
+            if (synthesized != null) {
+                literacyAudioPlayer.saveAndPlay(
+                    cacheKey = synthesized.cacheKey,
+                    mp3Bytes = synthesized.mp3Bytes,
+                    expectedToken = token,
+                    label = spokenText
+                ) {
+                    if (literacyAudioPlayer.isCurrentToken(token)) speakWithContext(fallbackText)
+                }
+            } else {
+                speakWithContext(fallbackText)
+            }
         }
     }
 
@@ -634,6 +681,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
             readingEvaluationViewModel.beginPageCredentials()
 
             val targets = homeState.groups.flatMap(LiteracyCharacterGroup::practiceTargetsForSync)
+            readingEvaluationViewModel.prefetchPointReadingAudio(targets, literacyAudioPlayer.cache)
             val syncedSuccessfully = if (homeState.remotePracticeProgressSynced) {
                 true
             } else {
@@ -681,41 +729,62 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
         }
     }
 
-    val scene = when (page) {
-        Page.HOME -> R.drawable.garden_a07_a10_recognition_garden
-        Page.PROFILE -> R.drawable.garden_a01_profile_farm
-        Page.PENDING -> R.drawable.garden_a02_pending_garden
-        Page.KNOWN -> R.drawable.garden_a03_recognized_garden
-        Page.LIBRARY -> R.drawable.garden_a04_library_shelves
-        Page.HELPED -> R.drawable.garden_a05_helped_reading_corner
-        Page.PARENT_PASSES -> R.drawable.garden_a06_passes_desktop
+    val libraryViewModel: LibraryViewModel = hiltViewModel()
+    val libraryState by libraryViewModel.uiState.collectAsState()
+    LaunchedEffect(userId) { libraryViewModel.load(userId) }
+
+    fun findNextUncompletedSelection(
+        groups: List<LiteracyCharacterGroup>,
+        excludeId: String? = null
+    ): SelectedStudyCharacter? {
+        for (group in groups) {
+            val ids = if (group.isKnown) group.recognizedCharacters.map { it.id } else group.learningCharacters.map { it.id }
+            val completedIds = if (group.isKnown) {
+                group.recognizedCharacters.filter {
+                    it.isRecognizedPracticeComplete(practiceProgress, group.recognizedCharacterRequiredReadings)
+                }.map { it.id }.toSet()
+            } else {
+                group.learningCharacters.filter {
+                    isTaskCharacterCompleted(it.id) || it.isPracticeComplete(practiceProgress)
+                }.map { it.id }.toSet()
+            }
+            val candidate = ids.firstOrNull { it != excludeId && it !in completedIds }
+            if (candidate != null) return SelectedStudyCharacter(group, candidate)
+        }
+        val firstGroup = groups.firstOrNull() ?: return null
+        val firstId = if (firstGroup.isKnown) firstGroup.recognizedCharacters.firstOrNull()?.id else firstGroup.learningCharacters.firstOrNull()?.id
+        return firstId?.let { SelectedStudyCharacter(firstGroup, it) }
     }
-    GardenPageScaffold(scene, sceneAlignment = if (page == Page.HOME || page == Page.PROFILE) Alignment.TopCenter else Alignment.Center) {
+
+    // 进入今日认字页或分组刷新后，自动确保右侧朗读舞台选中一个有效汉字。
+    LaunchedEffect(page, homeState.groups) {
+        if (page == Page.STUDY && homeState.groups.isNotEmpty()) {
+            val current = selectedStudyCharacter
+            val stillExists = current != null && homeState.groups.any { g ->
+                if (g.isKnown) g.recognizedCharacters.any { it.id == current.characterId }
+                else g.learningCharacters.any { it.id == current.characterId }
+            }
+            if (!stillExists) {
+                selectedStudyCharacter = findNextUncompletedSelection(homeState.groups)
+            }
+        }
+    }
+
+    GardenPageScaffold(R.drawable.zootopia_city_bg, sceneAlignment = Alignment.Center) {
         Box(Modifier.fillMaxSize()) {
             when (page) {
-                Page.HOME -> HomeScreen(
-                    childName = childName,
-                    onNavigate = { page = it },
-                    groups = homeState.groups,
-                    isLoading = homeState.isLoading,
-                    practiceProgress = practiceProgress,
-                    // 参数获取时机：手动点击“刷新”按钮时重新并发拉取当日生效字数；
-                    // 配置读取失败兜底 6 后，也可借此随时恢复服务端真实值。
-                    onRefresh = { homeViewModel.load(userId) },
-                    onCharacter = { group, index ->
-                        val characterId = if (group.isKnown) {
-                            group.recognizedCharacters.getOrNull(index)?.id
-                        } else {
-                            group.learningCharacters.getOrNull(index)?.id
-                        }
-                        characterId?.let { selectedStudyCharacter = SelectedStudyCharacter(group, it) }
-                    }
-                )
-                Page.PROFILE -> ProfileScreen(
+                Page.HOME -> HomeHubScreen(
                     childName = childName,
                     avatarUrl = avatarUrl,
-                    onNavigate = { page = it },
-                    userId = userId,
+                    groups = homeState.groups,
+                    practiceProgress = practiceProgress,
+                    isTaskCharacterCompleted = ::isTaskCharacterCompleted,
+                    knownLibraryCount = if (libraryState.hasLocalData) libraryState.characters.size else null,
+                    onStartStudy = {
+                        pendingAutoListenCharacterId = null
+                        selectedStudyCharacter = findNextUncompletedSelection(homeState.groups)
+                        page = Page.STUDY
+                    },
                     onKnown = { page = Page.KNOWN },
                     onPending = { page = Page.PENDING },
                     onLibrary = { page = Page.LIBRARY },
@@ -723,9 +792,158 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                     onParentPasses = { page = Page.PARENT_PASSES },
                     onGenerateLiteracyTasks = { showGenerateLiteracyTasksDialog = true }
                 )
+                Page.STUDY -> {
+                    val activeSelection = selectedStudyCharacter ?: findNextUncompletedSelection(homeState.groups)
+                    val activeCard: LiteracyCard? = activeSelection?.let { sel ->
+                        val grp = homeState.groups.firstOrNull { g ->
+                            if (g.isKnown) g.recognizedCharacters.any { it.id == sel.characterId }
+                            else g.learningCharacters.any { it.id == sel.characterId }
+                        } ?: sel.group
+                        if (grp.isKnown) {
+                            grp.recognizedCharacters
+                                .firstOrNull { it.id == sel.characterId }
+                                ?.toLiteracyCard(practiceProgress, grp.recognizedCharacterRequiredReadings)
+                        } else {
+                            grp.learningCharacters
+                                .firstOrNull { it.id == sel.characterId }
+                                ?.let { character ->
+                                    val completed = isTaskCharacterCompleted(character.id) || character.id in grp.completedCharacterIds
+                                    val taskCard = character.toLiteracyCard(practiceProgress, completed)
+                                    LaunchedEffect(userId, character.id, taskCard.completed, completed) {
+                                        if (taskCard.completed && !completed) completeCharacterIfReady(character)
+                                    }
+                                    taskCard
+                                }
+                        }
+                    }
+                    TodayReadingScreen(
+                        groups = homeState.groups,
+                        isLoading = homeState.isLoading,
+                        practiceProgress = practiceProgress,
+                        isTaskCharacterCompleted = ::isTaskCharacterCompleted,
+                        selectedCharacterId = activeSelection?.characterId,
+                        onBack = {
+                            literacyAudioPlayer.stop()
+                            tts.stop()
+                            pendingSpeech = null
+                            pendingAutoListenCharacterId = null
+                            page = Page.HOME
+                        },
+                        onRefresh = {
+                            pendingAutoListenCharacterId = null
+                            homeViewModel.load(userId)
+                        },
+                        onSelectCharacter = { group, index ->
+                            literacyAudioPlayer.stop()
+                            tts.stop()
+                            pendingSpeech = null
+                            pendingAutoListenCharacterId = null
+                            val characterId = if (group.isKnown) {
+                                group.recognizedCharacters.getOrNull(index)?.id
+                            } else {
+                                group.learningCharacters.getOrNull(index)?.id
+                            }
+                            characterId?.let { selectedStudyCharacter = SelectedStudyCharacter(group, it) }
+                        },
+                        stageContent = { stageModifier ->
+                            if (activeCard != null && readingEvalMode != "legacy_soe") {
+                                val stageItems = buildList {
+                                    add(
+                                        ReadingStageItem(
+                                            key = activeCard.character.target.practiceProgressKey(),
+                                            stepLabel = "主字",
+                                            typeBadge = "认单字",
+                                            target = activeCard.character.target,
+                                            correctReadings = activeCard.character.correctReadings,
+                                            requiredReadings = activeCard.character.requiredReadings
+                                        )
+                                    )
+                                    activeCard.terms.forEachIndexed { termIndex, termContent ->
+                                        add(
+                                            ReadingStageItem(
+                                                key = termContent.target.practiceProgressKey(),
+                                                stepLabel = if (activeCard.terms.size > 1) "词${termIndex + 1}" else "词",
+                                                typeBadge = "读词语",
+                                                target = termContent.target,
+                                                correctReadings = termContent.correctReadings,
+                                                requiredReadings = termContent.requiredReadings
+                                            )
+                                        )
+                                    }
+                                    activeCard.sentences.forEachIndexed { sentIndex, sentContent ->
+                                        add(
+                                            ReadingStageItem(
+                                                key = sentContent.target.practiceProgressKey(),
+                                                stepLabel = if (activeCard.sentences.size > 1) "句子${sentIndex + 1}" else "句子",
+                                                typeBadge = "读句子",
+                                                target = sentContent.target,
+                                                correctReadings = sentContent.correctReadings,
+                                                requiredReadings = sentContent.requiredReadings
+                                            )
+                                        )
+                                    }
+                                }
+                                key(activeCard.literacyCharacterId) {
+                                    FocusedReadingStagePanel(
+                                        characterWord = activeCard.word,
+                                        items = stageItems,
+                                        embedded = true,
+                                        autoStartListening = pendingAutoListenCharacterId == activeCard.literacyCharacterId,
+                                        onAutoStartConsumed = {
+                                            if (pendingAutoListenCharacterId == activeCard.literacyCharacterId) {
+                                                pendingAutoListenCharacterId = null
+                                            }
+                                        },
+                                        onCharacterAllDone = {
+                                            findNextUncompletedSelection(
+                                                groups = homeState.groups,
+                                                excludeId = activeCard.literacyCharacterId
+                                            )?.let { next ->
+                                                pendingAutoListenCharacterId = next.characterId
+                                                selectedStudyCharacter = next
+                                            }
+                                        },
+                                        onPointRead = { target, character, characterIndex ->
+                                            val clickedContent = target.clickedReadingContent(character, characterIndex)
+                                            context.sendBroadcast(
+                                                Intent(ACTION_LITERACY_READING_CONTENT_CLICKED)
+                                                    .setPackage(context.packageName)
+                                                    .putExtra(EXTRA_READING_TARGET_TYPE, target.targetType)
+                                                    .putExtra(EXTRA_READING_CONTENT, clickedContent)
+                                                    .putExtra(EXTRA_READING_CLICKED_CHARACTER, character.toString())
+                                                    .putExtra(EXTRA_READING_CHARACTER_INDEX, characterIndex)
+                                            )
+                                            playPointReading(target, clickedContent)
+                                            if (target.contentSource == ReadingContentSource.TASK && target.targetType == "character") {
+                                                practiceProgressStore.markCharacterAudioPointRead(target.literacyCharacterId)
+                                            }
+                                            scope.launch {
+                                                readingEvaluationViewModel.recordHelpRequest(target, character, characterIndex)
+                                            }
+                                        },
+                                        onStopPlayback = {
+                                            literacyAudioPlayer.stop()
+                                            tts.stop()
+                                            pendingSpeech = null
+                                        },
+                                        onCorrectReadings = ::recordCorrectReadings,
+                                        onParentPass = { passCharacter(activeCard) },
+                                        modifier = stageModifier
+                                    )
+                                }
+                            } else {
+                                GardenPanel(stageModifier) {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        LiteracyEmptyState()
+                                    }
+                                }
+                            }
+                        }
+                    )
+                }
                 Page.KNOWN -> KnownScreen(
                     userId = userId,
-                    onBack = { page = Page.PROFILE },
+                    onBack = { page = Page.HOME },
                     onArchive = { character ->
                         readingEvaluationViewModel.archiveRecognizedCharacter(character.id)
                     },
@@ -739,11 +957,11 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                     },
                     onNotice = { notice = it }
                 )
-                Page.PENDING -> PendingCharactersScreen(userId = userId, onBack = { page = Page.PROFILE })
-                Page.LIBRARY -> LibraryScreen(userId = userId, onBack = { page = Page.PROFILE })
+                Page.PENDING -> PendingCharactersScreen(userId = userId, onBack = { page = Page.HOME })
+                Page.LIBRARY -> LibraryScreen(userId = userId, onBack = { page = Page.HOME })
                 Page.HELPED -> HelpedCharactersScreen(
                     userId = userId,
-                    onBack = { page = Page.PROFILE },
+                    onBack = { page = Page.HOME },
                     onRecognized = { character ->
                         // 参数获取时机：“帮助过的内容”收录为已认识字成功后刷新首页分组。
                         homeViewModel.load(userId)
@@ -752,7 +970,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                 )
                 Page.PARENT_PASSES -> ParentPassesScreen(
                     userId = userId,
-                    onBack = { page = Page.PROFILE },
+                    onBack = { page = Page.HOME },
                     onUndoApplied = { record ->
                         practiceProgressStore.restoreReadings(record.snapshotProgressEntries())
                         practiceProgress = practiceProgressStore.snapshot()
@@ -793,48 +1011,50 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
             onCorrectReadings = ::recordCorrectReadings
         )
     }
-    selectedStudyCharacter?.let { selection ->
-        val group = selection.group
-        val card = if (group.isKnown) {
-            group.recognizedCharacters
-                .firstOrNull { it.id == selection.characterId }
-                ?.toLiteracyCard(practiceProgress, group.recognizedCharacterRequiredReadings)
-        } else {
-            group.learningCharacters
-                .firstOrNull { it.id == selection.characterId }
-                ?.let { character ->
-                    val completed = isTaskCharacterCompleted(character.id) || character.id in group.completedCharacterIds
-                    val taskCard = character.toLiteracyCard(practiceProgress, completed)
-                    // 升级前保存的进度可能已经满足新门槛，打开学习卡时即可继续整字收录。
-                    LaunchedEffect(userId, character.id, taskCard.completed, completed) {
-                        if (taskCard.completed && !completed) completeCharacterIfReady(character)
+    // 仅在旧 legacy_soe 回退模式下保留弹窗式学习卡；默认千问模式已在 Page.STUDY 右侧直接内嵌舞台。
+    if (page == Page.STUDY && readingEvalMode == "legacy_soe") {
+        selectedStudyCharacter?.let { selection ->
+            val group = selection.group
+            val card = if (group.isKnown) {
+                group.recognizedCharacters
+                    .firstOrNull { it.id == selection.characterId }
+                    ?.toLiteracyCard(practiceProgress, group.recognizedCharacterRequiredReadings)
+            } else {
+                group.learningCharacters
+                    .firstOrNull { it.id == selection.characterId }
+                    ?.let { character ->
+                        val completed = isTaskCharacterCompleted(character.id) || character.id in group.completedCharacterIds
+                        val taskCard = character.toLiteracyCard(practiceProgress, completed)
+                        LaunchedEffect(userId, character.id, taskCard.completed, completed) {
+                            if (taskCard.completed && !completed) completeCharacterIfReady(character)
+                        }
+                        taskCard
                     }
-                    taskCard
-                }
-        }
-        card?.let {
-            CharacterStudyDialog(
-                card = it,
-                onDismiss = {
-                    literacyAudioPlayer.stop()
-                    tts.stop()
-                    pendingSpeech = null
-                    selectedStudyCharacter = null
-                },
-                onSpeak = ::playPointReading,
-                onStopPlayback = {
-                    literacyAudioPlayer.stop()
-                    tts.stop()
-                    pendingSpeech = null
-                },
-                onCharacterAudioPointRead = { pointReadTarget ->
-                    if (pointReadTarget.contentSource == ReadingContentSource.TASK && pointReadTarget.targetType == "character") {
-                        practiceProgressStore.markCharacterAudioPointRead(pointReadTarget.literacyCharacterId)
-                    }
-                },
-                onCorrectReadings = ::recordCorrectReadings,
-                onParentPass = ::passCharacter
-            )
+            }
+            card?.let { activeCard ->
+                CharacterStudyDialog(
+                    card = activeCard,
+                    onDismiss = {
+                        literacyAudioPlayer.stop()
+                        tts.stop()
+                        pendingSpeech = null
+                        selectedStudyCharacter = null
+                    },
+                    onSpeak = ::playPointReading,
+                    onStopPlayback = {
+                        literacyAudioPlayer.stop()
+                        tts.stop()
+                        pendingSpeech = null
+                    },
+                    onCharacterAudioPointRead = { pointReadTarget ->
+                        if (pointReadTarget.contentSource == ReadingContentSource.TASK && pointReadTarget.targetType == "character") {
+                            practiceProgressStore.markCharacterAudioPointRead(pointReadTarget.literacyCharacterId)
+                        }
+                    },
+                    onCorrectReadings = ::recordCorrectReadings,
+                    onParentPass = ::passCharacter
+                )
+            }
         }
     }
     if (showGenerateLiteracyTasksDialog) {
@@ -896,24 +1116,738 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
     }
 }
 
+private data class ZootopiaSubEntry(
+    val title: String,
+    val subtitle: String,
+    val avatarRes: Int,
+    val topBg: Color,
+    val bottomBg: Color,
+    val accentColor: Color,
+    val onClick: () -> Unit
+)
+
 @Composable
-private fun LiteracyBottomNav(current: Page, onNavigate: (Page) -> Unit) {
+internal fun HomeHubScreen(
+    childName: String,
+    avatarUrl: String?,
+    groups: List<LiteracyCharacterGroup>,
+    practiceProgress: Map<String, Int>,
+    isTaskCharacterCompleted: (String) -> Boolean,
+    knownLibraryCount: Int?,
+    onStartStudy: () -> Unit,
+    onKnown: () -> Unit,
+    onPending: () -> Unit,
+    onLibrary: () -> Unit,
+    onHelped: () -> Unit,
+    onParentPasses: () -> Unit,
+    onGenerateLiteracyTasks: () -> Unit
+) {
     val scale = LocalGardenLayoutScale.current
-    val unselectedColor = Color(0xFF6D7A89)
-    Box(Modifier.fillMaxWidth().padding(bottom = 6.dp), contentAlignment = Alignment.Center) {
-        Surface(Modifier.widthIn(max = 342.dp * scale).fillMaxWidth(),
-            shape = CircleShape, color = Background, shadowElevation = 5.dp) {
-            Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(Page.HOME to "认字", Page.PROFILE to "我的").forEach { (page, title) ->
-                    val selected = current == page
-                    Surface(Modifier.weight(1f).heightIn(min = 48.dp * scale).semantics { this.selected = selected; role = Role.Tab }.clickable { onNavigate(page) },
-                        shape = CircleShape, color = if (selected) SkyLight else Color.Transparent,
-                        border = if (selected) androidx.compose.foundation.BorderStroke(2.dp, Color.White) else null) {
-                        Row(Modifier.padding(6.dp), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                            Icon(if (page == Page.HOME) Icons.Default.Home else Icons.Default.Person, null, tint = if (selected) Sky else unselectedColor)
-                            Spacer(Modifier.width(8.dp))
-                            Text(title, color = if (selected) Sky else unselectedColor, fontSize = 18.sp * scale, fontWeight = FontWeight.Bold)
+    val totalChars = groups.sumOf { it.characters.size }
+    val completedChars = groups.sumOf { group ->
+        if (group.isKnown) {
+            group.recognizedCharacters.count {
+                it.isRecognizedPracticeComplete(practiceProgress, group.recognizedCharacterRequiredReadings)
+            }
+        } else {
+            group.learningCharacters.count {
+                isTaskCharacterCompleted(it.id) || it.id in group.completedCharacterIds || it.isPracticeComplete(practiceProgress)
+            }
+        }
+    }
+    val pendingCharCount = groups.filterNot { it.isKnown }.sumOf { it.characters.size }
+    val reviewGroupCount = groups.count { it.isKnown }
+    val progressRatio = if (totalChars > 0) (completedChars.toFloat() / totalChars.toFloat()).coerceIn(0f, 1f) else 0f
+
+    val duoTransition = rememberInfiniteTransition(label = "hub-duo-float")
+    val duoOffsetY by duoTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = -6f,
+        animationSpec = infiniteRepeatable(tween(2_000, easing = FastOutSlowInEasing), RepeatMode.Reverse),
+        label = "hub-duo-y"
+    )
+
+    val subEntries = listOf(
+        ZootopiaSubEntry("已认识的字", "掌握档案", R.drawable.zootopia_char_bogo, Color(0xA6FFF5E4), Color(0x9CFFE0B8), Color(0xFFC95B0C), onKnown),
+        ZootopiaSubEntry("待认识的字", "探索新字", R.drawable.zootopia_char_bellwether, Color(0xA6ECFFF0), Color(0x9CC6F6D2), Color(0xFF167A39), onPending),
+        ZootopiaSubEntry("字库", "收集汉字", R.drawable.zootopia_char_clawhauser, Color(0xA6EBF7FF), Color(0x9CC6E7FF), Color(0xFF1665C1), onLibrary),
+        ZootopiaSubEntry("帮助过的内容", "点读记录", R.drawable.zootopia_char_flash, Color(0xA6FFF8E4), Color(0x9CFFE8AD), Color(0xFF9A6100), onHelped),
+        ZootopiaSubEntry("通过记录", "警徽足迹", R.drawable.zootopia_char_lionheart, Color(0xA6F3EEFF), Color(0x9CDCD0FF), Color(0xFF5B2EB6), onParentPasses)
+    )
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        contentAlignment = Alignment.TopCenter
+    ) {
+        val compact = maxWidth < 680.dp || LocalDensity.current.fontScale > 1.3f
+        val contentWidth = maxWidth.coerceAtMost(1060.dp * scale)
+
+        Column(
+            modifier = Modifier
+                .width(contentWidth)
+                .fillMaxHeight()
+                .verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(16.dp * scale)
+        ) {
+            // 1. 顶部身份栏 + 右侧累计识字徽章 + 最小化独立「智能添加识字」胶囊
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.White.copy(alpha = 0.72f),
+                    border = androidx.compose.foundation.BorderStroke(2.dp, Color.White.copy(alpha = 0.92f)),
+                    shadowElevation = 0.dp
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 6.dp, end = 16.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AsyncImage(
+                            model = avatarUrl,
+                            contentDescription = "$childName 的头像",
+                            placeholder = painterResource(R.drawable.zootopia_avatar_judy),
+                            error = painterResource(R.drawable.zootopia_avatar_judy),
+                            fallback = painterResource(R.drawable.zootopia_avatar_judy),
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(44.dp * scale)
+                                .clip(CircleShape)
+                                .border(2.5.dp, Wheat, CircleShape)
+                        )
+                        Column {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = "柠檬认字",
+                                    color = Ink,
+                                    fontSize = 18.sp * scale,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = Color(0xFFFFE58A),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFF0B92E))
+                                ) {
+                                    Text(
+                                        text = "★ 实习小警官",
+                                        color = Color(0xFF15408C),
+                                        fontSize = 11.sp * scale,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "$childName，今天和朱迪、尼克一起巡逻认字吧！",
+                                color = Color(0xFF36507A),
+                                fontSize = 12.sp * scale,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (knownLibraryCount != null) {
+                        Surface(
+                            onClick = onLibrary,
+                            shape = CircleShape,
+                            color = Color(0xFFFFFBEC).copy(alpha = 0.78f),
+                            border = androidx.compose.foundation.BorderStroke(2.dp, Color.White.copy(alpha = 0.92f)),
+                            shadowElevation = 0.dp
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Text("🏅", fontSize = 14.sp)
+                                Text("累计认识", color = Color(0xFF8A5400), fontSize = 12.sp * scale, fontWeight = FontWeight.Bold)
+                                Text(knownLibraryCount.toString(), color = Color(0xFFD97706), fontSize = 16.sp * scale, fontWeight = FontWeight.ExtraBold)
+                                Text("字", color = Color(0xFF8A5400), fontSize = 12.sp * scale, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                    // 最小化独立「智能添加识字」入口
+                    Surface(
+                        onClick = onGenerateLiteracyTasks,
+                        modifier = Modifier.testTag("home-smart-add-button"),
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.74f),
+                        border = androidx.compose.foundation.BorderStroke(1.8.dp, Color(0xFF86E69C)),
+                        shadowElevation = 0.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 8.dp, end = 12.dp, top = 7.dp, bottom = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .background(Leaf, CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("+", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold)
+                            }
+                            Text(
+                                text = "智能添加识字",
+                                color = Color(0xFF147536),
+                                fontSize = 12.sp * scale,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 2. 通栏醒目主入口卡（不展示内部具体汉字）
+            Surface(
+                onClick = onStartStudy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 216.dp * scale)
+                    .testTag("home-main-study-entry"),
+                shape = RoundedCornerShape(30.dp),
+                color = Color.Transparent,
+                border = androidx.compose.foundation.BorderStroke(3.dp, Color.White.copy(alpha = 0.92f)),
+                shadowElevation = 0.dp
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    Color(0xB2FFFFFF),
+                                    Color(0x99EBF6FF),
+                                    Color(0xA6FFF4D6)
+                                )
+                            )
+                        )
+                        .padding(horizontal = 26.dp * scale, vertical = 22.dp * scale)
+                ) {
+                    ZootopiaPawWatermark(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(end = 150.dp)
+                            .size(130.dp)
+                    )
+                    if (compact) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            HeroMainTextSection(
+                                pendingCharCount = pendingCharCount,
+                                reviewGroupCount = reviewGroupCount,
+                                completedChars = completedChars,
+                                totalChars = totalChars,
+                                progressRatio = progressRatio,
+                                scale = scale
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.zootopia_duo_cutout),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .size(width = 160.dp * scale, height = 132.dp * scale)
+                                        .graphicsLayer { translationY = duoOffsetY }
+                                )
+                                HeroStartStudyCta(scale = scale)
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Box(Modifier.weight(1.1f)) {
+                                HeroMainTextSection(
+                                    pendingCharCount = pendingCharCount,
+                                    reviewGroupCount = reviewGroupCount,
+                                    completedChars = completedChars,
+                                    totalChars = totalChars,
+                                    progressRatio = progressRatio,
+                                    scale = scale
+                                )
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(16.dp * scale)
+                            ) {
+                                Image(
+                                    painter = painterResource(R.drawable.zootopia_duo_cutout),
+                                    contentDescription = null,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .size(width = 210.dp * scale, height = 172.dp * scale)
+                                        .graphicsLayer { translationY = duoOffsetY }
+                                )
+                                HeroStartStudyCta(scale = scale)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. 底部 5 个电影角色 3D 肖像副入口（无角色名牌）
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0x7A0B1F42),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color.White.copy(alpha = 0.38f))
+                ) {
+                    Text(
+                        text = "🐾 动物城功能区 · 更多入口",
+                        color = Color.White,
+                        fontSize = 12.sp * scale,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+                val columns = if (compact) 3 else 5
+                subEntries.chunked(columns).forEach { rowItems ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp * scale)
+                    ) {
+                        rowItems.forEach { entry ->
+                            Surface(
+                                onClick = entry.onClick,
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(22.dp),
+                                color = Color.Transparent,
+                                border = androidx.compose.foundation.BorderStroke(2.dp, Color.White.copy(alpha = 0.88f)),
+                                shadowElevation = 0.dp
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(Brush.verticalGradient(listOf(entry.topBg, entry.bottomBg)))
+                                        .padding(horizontal = 10.dp, vertical = 14.dp * scale),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                                ) {
+                                    Image(
+                                        painter = painterResource(entry.avatarRes),
+                                        contentDescription = entry.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(62.dp * scale)
+                                            .clip(CircleShape)
+                                            .border(2.5.dp, Color.White, CircleShape)
+                                    )
+                                    Text(
+                                        text = entry.title,
+                                        color = Ink,
+                                        fontSize = 14.sp * scale,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = Color.White.copy(alpha = 0.86f)
+                                    ) {
+                                        Text(
+                                            text = entry.subtitle,
+                                            color = entry.accentColor,
+                                            fontSize = 11.sp * scale,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        repeat(columns - rowItems.size) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroMainTextSection(
+    pendingCharCount: Int,
+    reviewGroupCount: Int,
+    completedChars: Int,
+    totalChars: Int,
+    progressRatio: Float,
+    scale: Float
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Surface(
+            shape = CircleShape,
+            color = Color(0xFF1E5EC9),
+            shadowElevation = 3.dp
+        ) {
+            Text(
+                text = "★ ZPD 今日巡逻 · 新字 ${pendingCharCount} 个 · 复习 ${reviewGroupCount} 组",
+                color = Color.White,
+                fontSize = 12.sp * scale,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+            )
+        }
+        Text(
+            text = "出发！今日认字",
+            color = Ink,
+            fontSize = 34.sp * scale,
+            fontWeight = FontWeight.ExtraBold
+        )
+        Text(
+            text = "和朱迪、尼克一起闯关，点亮黄金警徽",
+            color = Color(0xFF233F6B),
+            fontSize = 15.sp * scale,
+            fontWeight = FontWeight.Bold
+        )
+        Column(
+            modifier = Modifier.widthIn(max = 320.dp * scale).fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("今日巡逻进度", color = Color(0xFF36507A), fontSize = 12.sp * scale, fontWeight = FontWeight.Bold)
+                Text(
+                    text = if (totalChars > 0) "已完成 $completedChars / $totalChars 字" else "暂无任务",
+                    color = Color(0xFF1665D8),
+                    fontSize = 12.sp * scale,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(11.dp)
+                    .clip(CircleShape)
+                    .background(Color(0x24103670))
+                    .border(1.dp, Color.White.copy(alpha = 0.7f), CircleShape)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(progressRatio.coerceAtLeast(if (totalChars > 0) 0.04f else 0f))
+                        .background(
+                            Brush.horizontalGradient(listOf(Color(0xFF32A6FF), Color(0xFF1E7BF2), Color(0xFFFFB52E))),
+                            CircleShape
+                        )
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeroStartStudyCta(scale: Float) {
+    Surface(
+        shape = CircleShape,
+        color = Color.Transparent,
+        border = androidx.compose.foundation.BorderStroke(3.dp, Color.White),
+        shadowElevation = 0.dp
+    ) {
+        Box(
+            modifier = Modifier
+                .background(Brush.verticalGradient(listOf(Color(0xFFFF9D38), Color(0xFFED6315))), CircleShape)
+                .padding(horizontal = 24.dp * scale, vertical = 14.dp * scale),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "去认字 →",
+                color = Color.White,
+                fontSize = 19.sp * scale,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
+    }
+}
+
+/**
+ * 今日认字左右分栏页面（无弹窗）：
+ * - 左侧窄栏：返回首页 + 金色进度刷新 + 4 组认字（每组 4 列两行，无组标题和日期，暖金橙 = 待认识，清透天蓝 = 已认识）；
+ * - 右侧整屏高度：直接内嵌 FocusedReadingStagePanel 闯关朗读舞台。
+ */
+@Composable
+internal fun TodayReadingScreen(
+    groups: List<LiteracyCharacterGroup>,
+    isLoading: Boolean,
+    practiceProgress: Map<String, Int>,
+    isTaskCharacterCompleted: (String) -> Boolean,
+    selectedCharacterId: String?,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onSelectCharacter: (LiteracyCharacterGroup, Int) -> Unit,
+    stageContent: @Composable (Modifier) -> Unit
+) {
+    val scale = LocalGardenLayoutScale.current
+    val totalChars = groups.sumOf { it.characters.size }
+    val completedChars = groups.sumOf { group ->
+        if (group.isKnown) {
+            group.recognizedCharacters.count {
+                it.isRecognizedPracticeComplete(practiceProgress, group.recognizedCharacterRequiredReadings)
+            }
+        } else {
+            group.learningCharacters.count {
+                isTaskCharacterCompleted(it.id) || it.id in group.completedCharacterIds || it.isPracticeComplete(practiceProgress)
+            }
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 16.dp, vertical = 12.dp)
+    ) {
+        val stacked = maxWidth < 640.dp
+        if (stacked) {
+            Column(
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                StudyLeftNavRow(
+                    completedChars = completedChars,
+                    totalChars = totalChars,
+                    isLoading = isLoading,
+                    onBack = onBack,
+                    onRefresh = onRefresh
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    groups.forEach { group ->
+                        StudyCompactGroupCard(
+                            group = group,
+                            practiceProgress = practiceProgress,
+                            isTaskCharacterCompleted = isTaskCharacterCompleted,
+                            selectedCharacterId = selectedCharacterId,
+                            onSelect = { idx -> onSelectCharacter(group, idx) },
+                            modifier = Modifier.width(204.dp)
+                        )
+                    }
+                }
+                stageContent(Modifier.weight(1f).fillMaxWidth())
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxSize(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .width(290.dp * scale)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    StudyLeftNavRow(
+                        completedChars = completedChars,
+                        totalChars = totalChars,
+                        isLoading = isLoading,
+                        onBack = onBack,
+                        onRefresh = onRefresh
+                    )
+                    if (groups.isEmpty()) {
+                        GardenPanel(Modifier.fillMaxWidth()) {
+                            Text("暂无识字任务", color = Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            itemsIndexed(groups, key = { _, g -> "${g.type}-${g.groupNumber}" }) { _, group ->
+                                StudyCompactGroupCard(
+                                    group = group,
+                                    practiceProgress = practiceProgress,
+                                    isTaskCharacterCompleted = isTaskCharacterCompleted,
+                                    selectedCharacterId = selectedCharacterId,
+                                    onSelect = { idx -> onSelectCharacter(group, idx) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+                stageContent(Modifier.weight(1f).fillMaxHeight())
+            }
+        }
+        if (isLoading && groups.isEmpty()) RequestLoadingOverlay()
+    }
+}
+
+@Composable
+private fun StudyLeftNavRow(
+    completedChars: Int,
+    totalChars: Int,
+    isLoading: Boolean,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Surface(
+            onClick = onBack,
+            shape = CircleShape,
+            color = Color.White.copy(alpha = 0.78f),
+            border = androidx.compose.foundation.BorderStroke(1.8.dp, Color.White),
+            shadowElevation = 0.dp
+        ) {
+            Text(
+                text = "← 首页",
+                color = Ink,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.ExtraBold,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+            )
+        }
+        Surface(
+            onClick = onRefresh,
+            enabled = !isLoading,
+            modifier = Modifier.testTag("study-refresh-button"),
+            shape = CircleShape,
+            color = Color(0xFFFFF8E0).copy(alpha = 0.88f),
+            border = androidx.compose.foundation.BorderStroke(1.8.dp, Color(0xFFFFD470)),
+            shadowElevation = 0.dp
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 13.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Text("🏅", fontSize = 14.sp)
+                Text(
+                    text = "$completedChars/$totalChars",
+                    color = Color(0xFF8A4F00),
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                if (isLoading) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(14.dp),
+                        strokeWidth = 2.dp,
+                        color = Color(0xFF8A4F00)
+                    )
+                } else {
+                    Text("↻", color = Color(0xFF8A4F00), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 左侧极简分组卡：每行 4 字、每组 2 行（8 字），不显示组标题与日期；
+ * 待认识组为暖金橙底框，已认识组为清透天蓝底框。
+ */
+@Composable
+private fun StudyCompactGroupCard(
+    group: LiteracyCharacterGroup,
+    practiceProgress: Map<String, Int>,
+    isTaskCharacterCompleted: (String) -> Boolean,
+    selectedCharacterId: String?,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val lesson = group.toLesson(practiceProgress)
+    val isPending = !group.isKnown
+    val hasSelected = selectedCharacterId != null && selectedCharacterId in lesson.characterIds
+    val cardBg = if (isPending) Color(0xB8FFF4D6) else Color(0xA8E8F5FF)
+    val cardBorder = when {
+        hasSelected -> Sky
+        isPending -> Color(0xFFFFBA42)
+        else -> Color(0xFF84C6FF)
+    }
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(16.dp),
+        color = cardBg,
+        border = androidx.compose.foundation.BorderStroke(if (hasSelected) 2.5.dp else 2.dp, cardBorder),
+        shadowElevation = 0.dp
+    ) {
+        Column(
+            modifier = Modifier.padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            lesson.characters.chunked(4).forEachIndexed { rowIdx, rowChars ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    rowChars.forEachIndexed { colIdx, ch ->
+                        val flatIdx = rowIdx * 4 + colIdx
+                        val charId = lesson.characterIds.getOrNull(flatIdx)
+                        val isDone = charId != null && (
+                            charId in lesson.completedCharacterIds ||
+                                (!group.isKnown && isTaskCharacterCompleted(charId))
+                            )
+                        val isSelected = charId != null && charId == selectedCharacterId
+                        val tileBg = when {
+                            isSelected -> Sky
+                            isDone -> LeafLight.copy(alpha = 0.95f)
+                            else -> Color(0xFFFFFDF7).copy(alpha = 0.94f)
+                        }
+                        val tileBorder = when {
+                            isSelected -> Color.White
+                            isDone -> Leaf
+                            isPending -> Color(0xFFFFD470)
+                            else -> Color(0xFF93CFFF)
+                        }
+                        val tileTextColor = when {
+                            isSelected -> Color.White
+                            isDone -> Color(0xFF147835)
+                            else -> Ink
+                        }
+                        Surface(
+                            onClick = { onSelect(flatIdx) },
+                            modifier = Modifier
+                                .weight(1f)
+                                .aspectRatio(1f)
+                                .testTag("study-tile-${group.type}-${group.groupNumber}-$flatIdx"),
+                            shape = RoundedCornerShape(10.dp),
+                            color = tileBg,
+                            border = androidx.compose.foundation.BorderStroke(1.8.dp, tileBorder),
+                            shadowElevation = 0.dp
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = ch,
+                                    color = tileTextColor,
+                                    fontSize = 30.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    }
+                    repeat(4 - rowChars.size) {
+                        Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -974,78 +1908,20 @@ internal fun HomePageHeader(childName: String, isLoading: Boolean, onRefresh: ()
 }
 
 @Composable
-private fun HomeScreen(
-    childName: String,
-    onNavigate: (Page) -> Unit,
-    groups: List<LiteracyCharacterGroup>,
-    isLoading: Boolean,
-    practiceProgress: Map<String, Int>,
-    onRefresh: () -> Unit,
-    onCharacter: (LiteracyCharacterGroup, Int) -> Unit
-) {
-    val listState = rememberLazyListState()
-    val showScrollToTop by remember(listState) { derivedStateOf { listState.firstVisibleItemIndex > 0 } }
-    val coroutineScope = rememberCoroutineScope()
-    val scale = LocalGardenLayoutScale.current
-
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val contentWidth = gardenContentWidth((maxWidth - 32.dp).value, 815f, scale).dp
-        Column(Modifier.fillMaxSize()) {
-            Box(Modifier.weight(1f).fillMaxWidth()) {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.width(contentWidth).fillMaxHeight().align(Alignment.TopCenter),
-                    contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 8.dp, bottom = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    item { HomePageHeader(childName, isLoading, onRefresh) }
-                    if (groups.isEmpty()) {
-                        item { LiteracyEmptyState() }
-                    } else {
-                        itemsIndexed(groups.chunked(2), key = { _, row -> "${row.first().type}-${row.first().groupNumber}" }) { rowIndex, row ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-                                row.forEachIndexed { columnIndex, group ->
-                                    val knownCornerIndex = groups.take(rowIndex * 2 + columnIndex).count { it.isKnown }
-                                    LessonCard(group.toLesson(practiceProgress),
-                                        onCharacterClick = { index -> onCharacter(group, index) },
-                                        knownCornerIndex = knownCornerIndex,
-                                        modifier = Modifier.weight(1f))
-                                }
-                                if (row.size == 1) Spacer(Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-                if (showScrollToTop) Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 24.dp, bottom = 12.dp)
-                        .size(52.dp)
-                        .shadow(8.dp, CircleShape)
-                        .clickable { coroutineScope.launch { listState.animateScrollToItem(0) } },
-                    shape = CircleShape,
-                    color = Color.White,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, SkyLight)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Filled.KeyboardArrowUp, contentDescription = "返回顶部", tint = Sky)
-                    }
-                }
-            }
-            LiteracyBottomNav(Page.HOME, onNavigate)
-        }
-
-        if (isLoading && groups.isEmpty()) RequestLoadingOverlay()
-    }
-}
-
-@Composable
 private fun RequestLoadingOverlay() {
     Box(
-        modifier = Modifier.fillMaxSize().background(Background.copy(alpha = .94f)).clickable {},
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0x5A0E2A58), Color(0x78081A38))
+                )
+            )
+            .clickable {}
+            .padding(24.dp),
         contentAlignment = Alignment.Center
     ) {
-        GardenPanel(Modifier.padding(24.dp)) { LoadingContent() }
+        ZootopiaLoadingCard()
     }
 }
 
@@ -1168,11 +2044,7 @@ private fun StatusPill(label: String, color: Color, background: Color) {
 
 @Composable
 private fun LoadingContent() {
-    Column(Modifier.fillMaxWidth().padding(vertical = 36.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("🌾", fontSize = 48.sp)
-        Text("小麦车正在送来新的汉字…", style = MaterialTheme.typography.titleMedium, color = Ink)
-        CircularProgressIndicator(color = Sky)
-    }
+    ZootopiaInlineLoadingCard()
 }
 
 @Composable
@@ -1299,18 +2171,18 @@ private fun ChildLiteracyCharacter.toLiteracyCard(
     word = character,
     contentSource = ReadingContentSource.TASK,
     character = learningContent(
-        ReadingTarget(id, "character", character, audioUrl = characterAudioUrl, audioVersion = characterAudioVersion),
+        ReadingTarget(id, "character", character),
         practiceProgress,
         completed
     ),
     terms = words.mapIndexedNotNull { index, example ->
         example.text.takeIf { it.isNotBlank() }?.let { text ->
-            learningContent(ReadingTarget(id, "word", text, audioUrl = example.audioUrl, audioVersion = example.audioVersion, itemOrder = index, wordText = text), practiceProgress, completed)
+            learningContent(ReadingTarget(id, "word", text, itemOrder = index, wordText = text), practiceProgress, completed)
         }
     },
     sentences = sentences.mapIndexedNotNull { index, example ->
         example.text.takeIf { it.isNotBlank() }?.let { text ->
-            learningContent(ReadingTarget(id, "sentence", text, audioUrl = example.audioUrl, audioVersion = example.audioVersion, itemOrder = index, sentenceText = text), practiceProgress, completed)
+            learningContent(ReadingTarget(id, "sentence", text, itemOrder = index, sentenceText = text), practiceProgress, completed)
         }
     }
 )
@@ -1327,8 +2199,6 @@ private fun RecognizedCharacter.toLiteracyCard(
             id,
             "character",
             character,
-            audioUrl = characterAudioUrl,
-            audioVersion = characterAudioVersion,
             contentSource = ReadingContentSource.RECOGNIZED,
             characterRequiredReadings = characterRequiredReadings
         ),
@@ -1338,7 +2208,7 @@ private fun RecognizedCharacter.toLiteracyCard(
     terms = words.mapIndexedNotNull { index, example ->
         example.text.takeIf { it.isNotBlank() }?.let { text ->
             learningContent(
-                ReadingTarget(id, "word", text, audioUrl = example.audioUrl, audioVersion = example.audioVersion, itemOrder = index, wordText = text, contentSource = ReadingContentSource.RECOGNIZED),
+                ReadingTarget(id, "word", text, itemOrder = index, wordText = text, contentSource = ReadingContentSource.RECOGNIZED),
                 practiceProgress,
                 completed = false
             )
@@ -1440,15 +2310,11 @@ private fun LearningSection(
     modifier: Modifier = Modifier.fillMaxWidth(),
     onRecord: () -> Unit
 ) {
-    val hasAudio = learningContent.target.audioUrl.isNotBlank()
-    // 无在线音频的项目仍可进入练习并回退系统 TTS，但用暖色弱化样式与可直接点读的项目区分。
     val accent = when {
-        !hasAudio -> Color(0xFFB29A6D)
         learningContent.learned -> Leaf
         else -> Sky
     }
     val bg = when {
-        !hasAudio -> Color(0xFFF7F1E5)
         learningContent.learned -> LeafLight.copy(alpha = .5f)
         else -> SkyLight.copy(alpha = .52f)
     }
@@ -1797,6 +2663,9 @@ private fun ReadingDialog(
     val isWordGroup = wordTargets.size > 1
     var state by remember { mutableStateOf(RecordingState.PREPARING) }
     var message by remember { mutableStateOf("正在准备朗读…") }
+    var evalMode by remember(target) { mutableStateOf("blind_llm") }
+    val audioCapture = remember(target) { AudioCaptureController() }
+    var liveAmplitude by remember(target) { mutableFloatStateOf(0f) }
     var controller by remember { mutableStateOf<TAIOralController?>(null) }
     var currentWordIndex by remember(target) { mutableIntStateOf(0) }
     val sessions = remember(target) {
@@ -1840,6 +2709,8 @@ private fun ReadingDialog(
 
     fun cancelRecording() {
         evaluationAttemptId++
+        audioCapture.cancel()
+        liveAmplitude = 0f
         controller?.cancelOralEvaluation()
         controller?.release()
         controller = null
@@ -1849,7 +2720,7 @@ private fun ReadingDialog(
         evaluationSummary = null
         wordSummaries.indices.forEach { wordSummaries[it] = null }
         currentWordIndex = 0
-        state = if (sessions.firstOrNull() != null) RecordingState.READY else RecordingState.PREPARING
+        state = if (evalMode == "blind_llm" || sessions.firstOrNull() != null) RecordingState.READY else RecordingState.PREPARING
         message = "已停止本次朗读，点击开始可以重新录音"
     }
     fun close() {
@@ -1990,7 +2861,34 @@ private fun ReadingDialog(
         onStopPlayback()
         evaluationSummary = null
         wordSummaries[currentWordIndex] = null
-        // 每次开始前检查剩余有效期；距过期不足 5 分钟时才刷新，其他情况不发网络请求。
+        if (evalMode != "legacy_soe") {
+            val attemptId = ++evaluationAttemptId
+            liveAmplitude = 0f
+            val started = audioCapture.start(
+                onAmplitude = { amp ->
+                    mainHandler.post {
+                        if (attemptId == evaluationAttemptId && state == RecordingState.RECORDING) {
+                            liveAmplitude = amp
+                        }
+                    }
+                },
+                onError = { err ->
+                    mainHandler.post {
+                        if (attemptId == evaluationAttemptId) {
+                            liveAmplitude = 0f
+                            state = RecordingState.ERROR
+                            message = err
+                        }
+                    }
+                }
+            )
+            if (started) {
+                state = RecordingState.RECORDING
+                message = "正在录音，请朗读…"
+            }
+            return
+        }
+        // 旧版腾讯 SOE 灰度回退链路。
         state = RecordingState.PREPARING
         message = "正在准备朗读…"
         scope.launch {
@@ -2002,10 +2900,8 @@ private fun ReadingDialog(
             }
             sessions[currentWordIndex] = credentials
             val referenceResult = if (readingTarget.targetType == "character") {
-                // 主字是 TEXT_MODE=0，参考文本只与本轮尚需次数有关，无须等待云函数。
                 Result.success(evaluationViewModel.prepareCharacterEvaluation(readingTarget, characterReadingsNeeded()))
             } else {
-                // 词句优先使用弹层打开时的当日内存预取；缓存未命中才正常请求。
                 evaluationViewModel.prepareCachedEvaluation(readingTarget)
             }
             referenceResult
@@ -2049,9 +2945,17 @@ private fun ReadingDialog(
     }
 
     LaunchedEffect(target) {
+        val resolvedMode = evaluationViewModel.resolveReadingEvalMode()
+        evalMode = resolvedMode
+        if (resolvedMode != "legacy_soe") {
+            state = RecordingState.READY
+            message = "准备好了，点击开始就可以朗读"
+            if (startImmediately) startRecording()
+            return@LaunchedEffect
+        }
         state = RecordingState.PREPARING
         message = if (isWordGroup) "正在准备 3 个词的评测…" else "正在准备朗读…"
-        // 同一份页面凭证可供各词共用；并发请求会合并为一次领证调用。
+        // 旧版腾讯 SOE 回退路径：同一份页面凭证可供各词共用。
         wordTargets.forEachIndexed { index, wordTarget ->
             launch {
                 evaluationViewModel.credentialsForEvaluation()
@@ -2122,6 +3026,71 @@ private fun ReadingDialog(
     }
     fun performAction() {
         if (state == RecordingState.RECORDING) {
+            if (evalMode != "legacy_soe") {
+                val stoppedAttemptId = evaluationAttemptId
+                val readingTarget = wordTargets[currentWordIndex]
+                state = RecordingState.EVALUATING
+                liveAmplitude = 0f
+                message = "正在听写判断…"
+                scope.launch {
+                    val trimmed = audioCapture.stopAndTrim(tailDelayMs = 0L, manualStop = true)
+                    if (stoppedAttemptId != evaluationAttemptId) return@launch
+                    android.util.Log.i(
+                        "ReadingEvaluation",
+                        "capture targetType=${readingTarget.targetType} target=${readingTarget.displayText} " +
+                            "valid=${trimmed.isValidSpeech} " +
+                            "durMs=${trimmed.durationMs}->${trimmed.trimmedDurationMs} " +
+                            "peakDbfs=${"%.2f".format(trimmed.peakDbfs)} wavBytes=${trimmed.wavBytes.size}"
+                    )
+                    if (!trimmed.isValidSpeech) {
+                        state = RecordingState.ERROR
+                        message = "声音太小啦，大声一点再读一遍"
+                        return@launch
+                    }
+                    val result = evaluationViewModel.evaluateReadingAudio(
+                        target = readingTarget,
+                        wavBytes = trimmed.wavBytes,
+                        audioDurationMs = trimmed.trimmedDurationMs
+                    )
+                    if (stoppedAttemptId != evaluationAttemptId) return@launch
+                    when (result.decision) {
+                        CloudReadingDecision.PASS -> {
+                            val passSummary = EvaluationSummary(targetType = readingTarget.targetType, wrongCharacterCount = 0)
+                            wordSummaries[currentWordIndex] = passSummary
+                            evaluationSummary = passSummary
+                            state = RecordingState.FINISHED
+                            displayedCorrectReadingCount = onCorrectReadings(readingTarget, 1)
+                            message = if (inline) {
+                                ""
+                            } else if (displayedCorrectReadingCount >= target.requiredCorrectReadings()) {
+                                "太棒啦，这一项读完了！"
+                            } else if (target.targetType == "character") {
+                                "读对啦！"
+                            } else {
+                                "读对啦！再读 ${target.requiredCorrectReadings() - displayedCorrectReadingCount} 次就完成。"
+                            }
+                        }
+                        CloudReadingDecision.TRIGGER_WORD_RECHECK,
+                        CloudReadingDecision.FAIL_RETRY_FULL -> {
+                            val failSummary = EvaluationSummary(
+                                targetType = readingTarget.targetType,
+                                wrongCharacterCount = result.wrongCharacterIndexes.size.coerceAtLeast(1),
+                                wrongCharacterIndexes = result.wrongCharacterIndexes
+                            )
+                            wordSummaries[currentWordIndex] = failSummary
+                            evaluationSummary = failSummary
+                            state = RecordingState.FINISHED
+                            message = result.userMessage
+                        }
+                        CloudReadingDecision.RETRY_NEUTRAL -> {
+                            evaluationSummary = null
+                            state = RecordingState.ERROR
+                            message = result.userMessage
+                        }
+                    }
+                }
+                return
+            }
             state = RecordingState.EVALUATING
             message = "正在生成评测结果…"
             controller?.stopOralEvaluation()
@@ -2149,6 +3118,7 @@ private fun ReadingDialog(
     }
     val actionLabel = when {
         state == RecordingState.RECORDING -> "读完"
+        state == RecordingState.EVALUATING -> "判断中"
         state == RecordingState.FINISHED && hasCompletedCurrentTarget -> "完成"
         state == RecordingState.FINISHED && isWordGroup && currentWordIndex < wordTargets.lastIndex -> "下一词"
         state == RecordingState.FINISHED && isWordGroup -> "再读一遍"
@@ -2157,7 +3127,7 @@ private fun ReadingDialog(
         state == RecordingState.ERROR -> "重试"
         else -> "开始"
     }
-    val actionEnabled = sessions.getOrNull(currentWordIndex) != null &&
+    val actionEnabled = (evalMode != "legacy_soe" || sessions.getOrNull(currentWordIndex) != null) &&
         (state == RecordingState.READY || state == RecordingState.RECORDING || state == RecordingState.FINISHED || state == RecordingState.ERROR)
     ReadingDialogContainer(inline = inline, onDismissRequest = ::close) {
         if (inline) {
@@ -2170,6 +3140,7 @@ private fun ReadingDialog(
                 accent = accent,
                 actionLabel = actionLabel,
                 actionEnabled = actionEnabled,
+                liveAmplitude = if (evalMode != "legacy_soe" && state == RecordingState.RECORDING) liveAmplitude else null,
                 wrongCharacterIndexes = evaluationSummary?.wrongCharacterIndexes.orEmpty(),
                 pointReadCharacterIndex = pointReadCharacterIndex,
                 contentPressed = isReadingContentPressed,
@@ -2220,7 +3191,12 @@ private fun ReadingDialog(
                         onLongPress = ::handleLongPress
                     )
                 }
-                if (state == RecordingState.RECORDING || isWaitingForResult) RecordingAnimation(accent)
+                if (state == RecordingState.RECORDING || isWaitingForResult) {
+                    RecordingAnimation(
+                        color = accent,
+                        amplitude = if (evalMode != "legacy_soe" && state == RecordingState.RECORDING) liveAmplitude else null
+                    )
+                }
                 Button(
                     onClick = ::performAction,
                     enabled = actionEnabled,
@@ -2246,6 +3222,7 @@ private fun InlineReadingPracticeRow(
     accent: Color,
     actionLabel: String,
     actionEnabled: Boolean,
+    liveAmplitude: Float? = null,
     wrongCharacterIndexes: Set<Int>,
     pointReadCharacterIndex: Int?,
     contentPressed: Boolean,
@@ -2267,7 +3244,7 @@ private fun InlineReadingPracticeRow(
         readingWidth = when (target.targetType) { "character" -> 85.dp; "word" -> 115.dp; else -> null },
         onAction = onAction,
         stars = { StudyStarRail(correctReadingCount, requiredReadingCount) },
-        dots = { PracticeRecordingDots(active = state == RecordingState.PREPARING || state == RecordingState.RECORDING || state == RecordingState.EVALUATING) },
+        dots = { PracticeRecordingDots(active = state == RecordingState.PREPARING || state == RecordingState.RECORDING || state == RecordingState.EVALUATING, amplitude = liveAmplitude) },
         reading = {
             DialogReadingContent(target = target, enabled = true, studyInline = true, wrongCharacterIndexes = wrongCharacterIndexes,
                 pointReadCharacterIndex = pointReadCharacterIndex, onPressChanged = onPressChanged, onLongPress = onLongPress)
@@ -2275,8 +3252,8 @@ private fun InlineReadingPracticeRow(
 }
 
 @Composable
-private fun PracticeRecordingDots(active: Boolean) {
-    if (active) RecordingAnimation(Sky, large = true)
+private fun PracticeRecordingDots(active: Boolean, amplitude: Float? = null) {
+    if (active) RecordingAnimation(Sky, large = true, amplitude = amplitude)
 }
 
 @Composable
@@ -2295,17 +3272,18 @@ private fun ReadingDialogContainer(
 }
 
 @Composable
-private fun RecordingAnimation(color: Color, large: Boolean = false) {
+private fun RecordingAnimation(color: Color, large: Boolean = false, amplitude: Float? = null) {
     val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "recording")
     // 圆点始终占用相同空间，只在自己的图层内缩放，避免把下方按钮来回顶动。
     val dotSize = if (large) 24.dp else 12.dp
+    val waveWeights = floatArrayOf(0.55f, 0.85f, 1.0f, 0.85f, 0.55f)
     Row(
         modifier = Modifier.width(if (large) 152.dp else 80.dp).height(if (large) 28.dp else 18.dp),
         horizontalArrangement = Arrangement.spacedBy(if (large) 8.dp else 5.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         repeat(5) { index ->
-            val scale by transition.animateFloat(
+            val pulseScale by transition.animateFloat(
                 initialValue = .65f,
                 targetValue = 1.15f,
                 animationSpec = androidx.compose.animation.core.infiniteRepeatable(
@@ -2317,6 +3295,12 @@ private fun RecordingAnimation(color: Color, large: Boolean = false) {
                     )
                 ), label = "recording-dot-$index"
             )
+            // 录音中接入真实麦克风能量（amplitude != null）；评测等待中退回平滑脉冲。
+            val scale = if (amplitude != null) {
+                (0.58f + amplitude.coerceIn(0f, 1f) * 0.72f * waveWeights[index]).coerceIn(0.55f, 1.32f)
+            } else {
+                pulseScale
+            }
             Surface(
                 shape = CircleShape,
                 color = color,
@@ -2340,7 +3324,7 @@ private fun PracticeProgressRating(
     Text(stars, color = Wheat, fontSize = 32.sp, letterSpacing = 3.sp)
     Text(
         when (evaluationSummary?.wrongCharacterCount) {
-            null -> if (hideRemainingReadingHint) "请连续朗读 ${requiredReadingCount} 次" else "读对 $requiredReadingCount 次，就能点亮全部星星"
+            null -> if (hideRemainingReadingHint) "每次读 1 遍，读对 ${requiredReadingCount} 次点亮全部星星" else "读对 $requiredReadingCount 次，就能点亮全部星星"
             0 -> if (correctReadingCount >= requiredReadingCount) {
                 "全部星星点亮啦！"
             } else if (hideRemainingReadingHint) {
@@ -2478,11 +3462,7 @@ internal fun DialogCharacterText(
         target.forEachIndexed { index, character ->
             val color = if (character.isChineseCharacter() && index in wrongCharacterIndexes)
                 (if (studyInline) StudyErrorText else EvaluationErrorRed) else Ink
-            // 点读高亮独立于错读样式：即使该字此前读错，也不改变错误红的语义。
-            val background = when {
-                index in pointReadCharacterIndexes -> Sky.copy(alpha = .42f)
-                else -> Color.Transparent
-            }
+            val background = if (index in pointReadCharacterIndexes) Sky.copy(alpha = .42f) else Color.Transparent
             withStyle(SpanStyle(color = color, background = background)) { append(character) }
         }
     }
@@ -2723,112 +3703,6 @@ private fun JsonObject.stringValue(vararg keys: String): String? = keys.firstNot
 }
 
 @Composable
-private fun ProfileScreen(
-    childName: String, avatarUrl: String?, userId: String, onNavigate: (Page) -> Unit,
-    onKnown: () -> Unit, onPending: () -> Unit, onLibrary: () -> Unit, onHelped: () -> Unit,
-    onParentPasses: () -> Unit, onGenerateLiteracyTasks: () -> Unit,
-    libraryViewModel: LibraryViewModel = hiltViewModel()
-) {
-    val libraryState by libraryViewModel.uiState.collectAsState()
-    val scale = LocalGardenLayoutScale.current
-    LaunchedEffect(userId) { libraryViewModel.load(userId) }
-    Column(Modifier.fillMaxSize()) {
-        BoxWithConstraints(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 24.dp),
-            contentAlignment = Alignment.TopCenter) {
-            val contentWidth = maxWidth.coerceAtMost(720.dp * scale)
-            val columns = gardenMenuColumns(contentWidth.value, LocalDensity.current.fontScale)
-            val menus = listOf(
-                GardenMenu("已认识的字", "看看我已经掌握了哪些字", R.drawable.garden_entry_book, Coral,
-                    Color(0xFFFFF3ED), Color(0xFFFFEEE7), Color(0xFFFFCBBD), onKnown),
-                GardenMenu("查看待认识的字", "这些字正等着学习", R.drawable.garden_entry_pencil, Leaf,
-                    Color(0xFFFAFFEF), Color(0xFFF1FFDE), Color(0xFFD8F7A3), onPending),
-                GardenMenu("字库", "收集我的汉字", R.drawable.garden_entry_books, Sky,
-                    Color(0xFFF0FBFF), Color(0xFFE7F6FF), Color(0xFFBBE6FF), onLibrary),
-                GardenMenu("帮助过的内容", "我请求朗读过的字", R.drawable.garden_entry_megaphone, Color(0xFF996000),
-                    Color(0xFFFFFAE9), Color(0xFFFFF7DF), Color(0xFFFFE89D), onHelped),
-                GardenMenu("通过记录", "查看学习通过记录", R.drawable.garden_entry_clipboard, Color(0xFF6330B6),
-                    Color(0xFFF7F2FF), Color(0xFFF0EBFF), Color(0xFFDECDFF), onParentPasses),
-                GardenMenu("智能添加识字", "输入汉字，生成词和句", R.drawable.garden_entry_add_blank, Leaf,
-                    Color(0xFFF3FFF3), Color(0xFFE9FFE9), Color(0xFFBDF5BD), onGenerateLiteracyTasks)
-            )
-            LazyColumn(Modifier.width(contentWidth).fillMaxHeight(),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(top = 24.dp, bottom = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                item {
-                    if (columns == 2) {
-                        Row(verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            ProfileIdentityCard(childName, avatarUrl, Modifier.width(350.dp * scale))
-                            if (libraryState.hasLocalData) {
-                                ProfileMetricCard(libraryState.characters.size.toString(), Modifier.width(138.dp * scale))
-                            }
-                            GardenArt(R.drawable.garden_mascot_welcome, Modifier.size(116.dp * scale))
-                        }
-                    } else {
-                        ProfileIdentityCard(childName, avatarUrl, Modifier.fillMaxWidth())
-                    }
-                }
-                if (libraryState.hasLocalData && columns == 1) item {
-                    ProfileMetricCard(libraryState.characters.size.toString(), Modifier.fillMaxWidth())
-                }
-                items(menus.chunked(columns)) { row ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        row.forEach { menu -> ProfileMenuCard(menu, Modifier.weight(1f)) }
-                    }
-                }
-            }
-        }
-        LiteracyBottomNav(Page.PROFILE, onNavigate)
-    }
-}
-
-@Composable
-private fun ProfileIdentityCard(childName: String, avatarUrl: String?, modifier: Modifier) {
-    val scale = LocalGardenLayoutScale.current
-    ProfileDecoratedCard(modifier.heightIn(min = 108.dp * scale), Color(0xFFFFFCF6), Color(0xFFFFFDF5), Color(0xFFFFCCAC)) {
-        Image(painterResource(R.drawable.profile_floral_corner), null,
-            Modifier.align(Alignment.BottomStart).padding(start = 5.dp, bottom = 5.dp)
-                .width(148.dp).height(31.dp), contentScale = ContentScale.FillBounds)
-        Image(painterResource(R.drawable.profile_floral_corner), null,
-            Modifier.align(Alignment.BottomEnd).padding(end = 5.dp, bottom = 5.dp)
-                .width(106.dp).height(31.dp).graphicsLayer { scaleX = -1f },
-            contentScale = ContentScale.FillBounds)
-        Row(Modifier.align(Alignment.CenterStart).padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            AsyncImage(model = avatarUrl, contentDescription = "$childName 的头像",
-                placeholder = painterResource(R.drawable.garden_avatar_child), error = painterResource(R.drawable.garden_avatar_child),
-                fallback = painterResource(R.drawable.garden_avatar_child), contentScale = ContentScale.Crop,
-                modifier = Modifier.size(84.dp * scale).clip(CircleShape).border(3.dp, Wheat, CircleShape))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(childName, modifier = Modifier.weight(1f, fill = false),
-                        color = Ink, fontSize = 24.sp * scale, fontWeight = FontWeight.ExtraBold)
-                    GardenArt(R.drawable.garden_study_rays, Modifier.size(28.dp))
-                }
-                Text("今天也在认真认识汉字呀！", color = Color(0xFF687D9F), fontSize = 14.sp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProfileMetricCard(value: String, modifier: Modifier) {
-    val scale = LocalGardenLayoutScale.current
-    Surface(modifier.heightIn(min = 108.dp * scale), shape = RoundedCornerShape(22.dp), color = LeafLight.copy(alpha = .97f),
-        border = androidx.compose.foundation.BorderStroke(2.dp, Color.White), shadowElevation = 4.dp) {
-        Column(Modifier.padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center) {
-            Text(value, fontSize = 38.sp * scale, fontWeight = FontWeight.ExtraBold, color = Leaf)
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                GardenArt(R.drawable.garden_sprout_shaded, Modifier.size(25.dp))
-                Text("累计认识汉字", color = Leaf, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-    }
-}
-
-@Composable
 internal fun GenerateLiteracyTasksDialog(
     onDismiss: () -> Unit,
     onPreview: suspend (String) -> Result<LiteracyTasksPreview>,
@@ -2906,13 +3780,30 @@ internal fun GenerateLiteracyTasksDialog(
         maxDialogWidth = 650.dp, maxDialogHeight = 450.dp
     ) {
         item {
-            GardenPanel(tint = SkyLight) {
-                if (helpedCharacter != null) Text("目标字：$helpedCharacter", color = Ink, style = MaterialTheme.typography.titleLarge)
-                else OutlinedTextField(value = characters, onValueChange = { characters = it; errorMessage = null },
-                    enabled = !isWorking && preview == null, modifier = Modifier.fillMaxWidth(), singleLine = true,
-                    label = { Text("要添加的汉字") }, placeholder = { Text("例如：春夏秋冬") },
+            GardenPanel(tint = Color.White) {
+                if (helpedCharacter != null) Text("目标字：$helpedCharacter", color = Ink, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold)
+                else OutlinedTextField(
+                    value = characters,
+                    onValueChange = { characters = it; errorMessage = null },
+                    enabled = !isWorking && preview == null,
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    label = { Text("要添加的汉字") },
+                    placeholder = { Text("例如：春夏秋冬") },
                     supportingText = { Text("支持空格、顿号或逗号分隔；去重后一次最多 12 个字") },
-                    isError = characters.isNotBlank() && inputResult.error != null, shape = RoundedCornerShape(20.dp))
+                    isError = characters.isNotBlank() && inputResult.error != null,
+                    shape = RoundedCornerShape(18.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Sky,
+                        unfocusedBorderColor = Color(0xFF93CFFF),
+                        focusedContainerColor = Color.White,
+                        unfocusedContainerColor = Color.White,
+                        disabledContainerColor = Color(0xFFF6F9FC),
+                        focusedTextColor = Ink,
+                        unfocusedTextColor = Ink,
+                        disabledTextColor = Ink
+                    )
+                )
             }
         }
         item {
@@ -2986,41 +3877,38 @@ private fun EditableLiteracyTaskCard(
     onDelete: () -> Unit,
     canDelete: Boolean = true
 ) {
-    Surface(shape = RoundedCornerShape(18.dp), color = Background, modifier = Modifier.fillMaxWidth()) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = Color.White.copy(alpha = 0.92f),
+        border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFD8E9FF)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedTextField(
-                value = task.character,
-                onValueChange = {},
-                modifier = Modifier.fillMaxWidth(),
-                readOnly = true,
-                singleLine = true,
-                label = { Text("字（不可编辑）") },
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = Line,
-                    unfocusedBorderColor = Line,
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White
-                )
-            )
-            if (isKnownCharacter) {
-                Surface(shape = RoundedCornerShape(12.dp), color = WheatLight) {
-                    Text(
-                        "该字已在字库中",
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        fontSize = 13.sp,
-                        color = Ink
-                    )
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Surface(
+                    modifier = Modifier.size(46.dp),
+                    shape = RoundedCornerShape(13.dp),
+                    color = Color(0xFFFFF8E3),
+                    border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFFFD470))
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(task.character, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+                    }
                 }
-            }
-            if (isRecognizedCharacter) {
-                Surface(shape = RoundedCornerShape(12.dp), color = WheatLight) {
-                    Text(
-                        "该字已在已认识的字中",
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        fontSize = 13.sp,
-                        color = Ink
-                    )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("字（不可编辑）", fontSize = 12.sp, color = Color(0xFF536B91), fontWeight = FontWeight.Bold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (isKnownCharacter) {
+                            Surface(shape = RoundedCornerShape(10.dp), color = WheatLight) {
+                                Text("已在字库中", modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), fontSize = 12.sp, color = Ink, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        if (isRecognizedCharacter) {
+                            Surface(shape = RoundedCornerShape(10.dp), color = WheatLight) {
+                                Text("已在已认识中", modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp), fontSize = 12.sp, color = Ink, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
                 }
             }
             OutlinedTextField(
@@ -3095,9 +3983,14 @@ private fun HelpedCharactersScreen(
     val unknownRecordCount = groups.count { it.isUnknownTarget }
     LaunchedEffect(userId) { viewModel.load(userId) }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val contentWidth = maxWidth.coerceAtMost(790.dp * LocalGardenLayoutScale.current)
-        val columns = if (contentWidth / LocalDensity.current.fontScale.coerceAtLeast(1f) >= 720.dp) 3
-            else if (contentWidth >= 470.dp) 2 else 1
+        val contentWidth = maxWidth.coerceAtMost(980.dp * LocalGardenLayoutScale.current)
+        val effectiveWidth = contentWidth / LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val columns = when {
+            effectiveWidth >= 860.dp -> 4
+            effectiveWidth >= 640.dp -> 3
+            effectiveWidth >= 440.dp -> 2
+            else -> 1
+        }
         LazyVerticalGrid(columns = GridCells.Fixed(columns),
             modifier = Modifier.width(contentWidth).fillMaxHeight(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -3219,8 +4112,8 @@ private fun HelpedCharacterCard(
     onRecognize: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = LeafLight,
-        border = androidx.compose.foundation.BorderStroke(2.dp, Color.White), shadowElevation = 3.dp) {
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = Color.White.copy(alpha = 0.72f),
+        border = androidx.compose.foundation.BorderStroke(2.dp, Color.White.copy(alpha = 0.92f)), shadowElevation = 0.dp) {
         Column(Modifier.padding(12.dp * LocalGardenLayoutScale.current), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GardenCharacterTile(group.character ?: "？", Modifier.size(64.dp * LocalGardenLayoutScale.current),
@@ -3228,10 +4121,10 @@ private fun HelpedCharacterCard(
                 Text(
                     if (group.isUnknownTarget) "目标字未知\n请删除后重新求助"
                     else "求助于\n${group.requestedAt.take(10).ifBlank { "未知日期" }}",
-                    color = Color(0xFF687D9F), fontSize = 13.sp
+                    color = Color(0xFF3E5980), fontSize = 13.sp, fontWeight = FontWeight.SemiBold
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Button(onClick = onRecognize,
                     enabled = group.character != null && buttonsEnabled && !isDeleting,
                     modifier = Modifier.weight(1f),
@@ -3241,7 +4134,7 @@ private fun HelpedCharacterCard(
                     else Text("加入已认识", fontSize = 14.sp)
                 }
                 Button(onClick = onDelete, enabled = buttonsEnabled && !isDeleting, modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = Sky),
+                    colors = ButtonDefaults.buttonColors(containerColor = Coral),
                     contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
                     if (isDeleting) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White)
                     else Text("删除", fontSize = 14.sp)
@@ -3286,13 +4179,17 @@ private fun ParentPassesScreen(
     var operationErrorMessage by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(userId) { viewModel.load(userId) }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-    LazyColumn(Modifier.fillMaxHeight().widthIn(max = 760.dp * LocalGardenLayoutScale.current), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    LazyColumn(Modifier.fillMaxHeight().widthIn(max = 980.dp * LocalGardenLayoutScale.current), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { BackHeader("通过记录", "家长手动确认时保留的星级快照", onBack) }
         item {
-            Column {
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("共 ${state.records.size} 条记录", color = Ink, style = MaterialTheme.typography.titleMedium)
+            GardenPanel(Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("共 ${state.records.size} 条记录", color = Ink, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
                     Button(onClick = { showClearAllConfirmation = true },
                         enabled = state.records.isNotEmpty() && deletingRecordId == null && undoingRecordId == null && !isClearing,
                         colors = ButtonDefaults.buttonColors(containerColor = Coral)) { Text(if (isClearing) "正在清空…" else "清空全部") }
@@ -3311,9 +4208,11 @@ private fun ParentPassesScreen(
             state.records.isEmpty() -> item { EmptyContent("还没有家长通过记录", "通过时会保留当时的真实星数", "🌱") }
             else -> {
                 items(state.records, key = { it.id }) { record ->
-                    Card(
+                    Surface(
                         shape = RoundedCornerShape(22.dp),
-                        colors = CardDefaults.cardColors(containerColor = LeafLight)
+                        color = Color.White.copy(alpha = 0.72f),
+                        border = androidx.compose.foundation.BorderStroke(2.dp, Color.White.copy(alpha = 0.92f)),
+                        shadowElevation = 0.dp
                     ) {
                         Column(Modifier.fillMaxWidth().padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -3668,9 +4567,14 @@ private fun KnownScreen(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-    val contentWidth = maxWidth.coerceAtMost(790.dp * LocalGardenLayoutScale.current)
-    val columns = if (contentWidth / LocalDensity.current.fontScale.coerceAtLeast(1f) >= 720.dp) 3
-        else if (contentWidth >= 470.dp) 2 else 1
+    val contentWidth = maxWidth.coerceAtMost(980.dp * LocalGardenLayoutScale.current)
+    val effectiveWidth = contentWidth / LocalDensity.current.fontScale.coerceAtLeast(1f)
+    val columns = when {
+        effectiveWidth >= 860.dp -> 4
+        effectiveWidth >= 640.dp -> 3
+        effectiveWidth >= 440.dp -> 2
+        else -> 1
+    }
     LazyVerticalGrid(columns = GridCells.Fixed(columns), modifier = Modifier.width(contentWidth).fillMaxHeight(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -3705,9 +4609,12 @@ private fun BackHeader(title: String, subtitle: String, onBack: () -> Unit,
     count: Int? = null, action: @Composable () -> Unit = {}) {
     GardenPageHeader(title, subtitle, onBack,
         mascot = when (title) {
-            "已认识的字" -> R.drawable.garden_mascot_red_book
-            "字库", "帮助过的内容" -> R.drawable.garden_mascot_blue_book
-            else -> R.drawable.garden_mascot_welcome
+            "已认识的字" -> R.drawable.zootopia_char_bogo
+            "待认识的字" -> R.drawable.zootopia_char_bellwether
+            "字库" -> R.drawable.zootopia_char_clawhauser
+            "帮助过的内容" -> R.drawable.zootopia_char_flash
+            "通过记录" -> R.drawable.zootopia_char_lionheart
+            else -> R.drawable.zootopia_avatar_judy
         }, count = count, compactActionRightAligned = title == "帮助过的内容", action = action)
 }
 
@@ -3720,8 +4627,8 @@ private fun RecognizedCharacterCard(
     onTop: () -> Unit,
     onArchive: () -> Unit
 ) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = LeafLight,
-        border = androidx.compose.foundation.BorderStroke(2.dp, Color.White), shadowElevation = 3.dp) {
+    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = Color.White.copy(alpha = 0.72f),
+        border = androidx.compose.foundation.BorderStroke(2.dp, Color.White.copy(alpha = 0.92f)), shadowElevation = 0.dp) {
         Column(Modifier.padding(12.dp * LocalGardenLayoutScale.current), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 GardenCharacterTile(character.character, Modifier.size(64.dp * LocalGardenLayoutScale.current), fontSize = 42.sp * LocalGardenLayoutScale.current)
@@ -3793,10 +4700,15 @@ private fun PendingCharactersScreen(
     }
 
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val contentWidth = maxWidth.coerceAtMost(656.dp * LocalGardenLayoutScale.current)
+        val contentWidth = maxWidth.coerceAtMost(980.dp * LocalGardenLayoutScale.current)
         val fontScale = LocalDensity.current.fontScale
-        val sidePadding = if (contentWidth >= 600.dp && fontScale <= 1.1f) 50.dp else 20.dp
-        val columns = if (sidePadding == 50.dp) 6 else gardenGridColumns((contentWidth - sidePadding * 2).value, fontScale)
+        val sidePadding = 16.dp
+        val effectiveWidth = (contentWidth - sidePadding * 2) / fontScale.coerceAtLeast(1f)
+        val columns = when {
+            effectiveWidth >= 840.dp -> 8
+            effectiveWidth >= 640.dp -> 6
+            else -> gardenGridColumns((contentWidth - sidePadding * 2).value, fontScale)
+        }
         LazyVerticalGrid(columns = GridCells.Fixed(columns), modifier = Modifier.width(contentWidth).fillMaxHeight(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = sidePadding, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(9.dp), horizontalArrangement = Arrangement.spacedBy(9.dp)) {
@@ -3999,10 +4911,15 @@ private fun LibraryScreen(
         }
     }
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
-        val contentWidth = maxWidth.coerceAtMost(632.dp * LocalGardenLayoutScale.current)
-        val columns = gardenGridColumns(((contentWidth - 40.dp) / LocalGardenLayoutScale.current).value, LocalDensity.current.fontScale)
+        val contentWidth = maxWidth.coerceAtMost(980.dp * LocalGardenLayoutScale.current)
+        val effectiveWidth = (contentWidth - 32.dp) / LocalDensity.current.fontScale.coerceAtLeast(1f)
+        val columns = when {
+            effectiveWidth >= 880.dp -> 10
+            effectiveWidth >= 680.dp -> 8
+            else -> gardenGridColumns(((contentWidth - 32.dp) / LocalGardenLayoutScale.current).value, LocalDensity.current.fontScale)
+        }
         LazyVerticalGrid(columns = GridCells.Fixed(columns), modifier = Modifier.width(contentWidth).fillMaxHeight(),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 12.dp),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         item(span = { GridItemSpan(maxLineSpan) }) {
 

@@ -119,11 +119,10 @@ class LiteracyHomeViewModelTest {
             Result.success(correctReadings)
     }
 
-    private fun recognizedOn(day: Int, count: Int, prefix: String = "$day", audioUrl: String = "") = List(count) { index ->
+    private fun recognizedOn(day: Int, count: Int, prefix: String = "$day") = List(count) { index ->
         RecognizedCharacter(
             id = "$prefix-$index",
             character = "山",
-            characterAudioUrl = audioUrl,
             words = listOf(LiteracyExample(text = "高山")),
             recognizedAt = LocalDate.of(2026, 11, day).toString()
         )
@@ -386,7 +385,7 @@ class LiteracyHomeViewModelTest {
             val recognized = FakeRecognizedRepository().apply {
                 pages = listOf(
                     Result.success(
-                        recognizedOn(10, 6, audioUrl = "https://old.mp3") +
+                        recognizedOn(10, 6) +
                             recognizedOn(9, 6) +
                             recognizedOn(8, 6)
                     )
@@ -401,11 +400,11 @@ class LiteracyHomeViewModelTest {
 
             completeLocalCharacter("child", initialKnown[completedGroupIndex])
 
-            // 新增更近日期 11-12，同时更新已有字的音频 URL 与待认识字完成态。
+            // 新增更近日期 11-12，同时更新待认识字完成态。
             recognized.pages = listOf(
                 Result.success(
                     recognizedOn(12, 6, prefix = "latest") +
-                        recognizedOn(10, 6, audioUrl = "https://new.mp3") +
+                        recognizedOn(10, 6) +
                         recognizedOn(9, 6) +
                         recognizedOn(8, 6)
                 )
@@ -426,9 +425,7 @@ class LiteracyHomeViewModelTest {
                 ),
                 lockedKnown.map { it.recognizedDates }
             )
-            assertEquals(listOf(2, 2, 1), lockedKnown.map { it.recognizedCharacterRequiredReadings })
-            // 锁定态仍静默更新既有字的最新音频 URL。
-            assertEquals("https://new.mp3", lockedKnown.first().recognizedCharacters.first().characterAudioUrl)
+            assertEquals(listOf(1, 1, 1), lockedKnown.map { it.recognizedCharacterRequiredReadings })
             // 待认识组照常更新完成状态，不受已认识锁定影响。
             val pendingGroup = vm.uiState.value.groups.first { !it.isKnown }
             assertEquals(listOf("春"), pendingGroup.characters)

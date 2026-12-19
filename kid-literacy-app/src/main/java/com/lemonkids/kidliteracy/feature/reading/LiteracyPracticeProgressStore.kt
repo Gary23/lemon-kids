@@ -215,15 +215,14 @@ class LiteracyPracticeProgressStore(context: Context, private val childId: Strin
 }
 
 /**
- * 待认识主字读三次，已认识主字按首页复习分组读两次或一次。
+ * 待认识主字读两次，已认识主字统一读一次。
  * 每个词和每个句子都读一次；复习页不展示句子。
  */
 fun ReadingTarget.requiredCorrectReadings(): Int = when {
-    contentSource == ReadingContentSource.RECOGNIZED &&
-        targetType == "character" &&
-        characterRequiredReadings != null -> characterRequiredReadings
     targetType == "word" || targetType == "sentence" -> 1
-    else -> 3
+    contentSource == ReadingContentSource.RECOGNIZED && targetType == "character" ->
+        characterRequiredReadings ?: 1
+    else -> 2
 }
 
 /** 键中包含孩子任务、内容类型、顺序与文本，避免相同文本的不同学习项相互覆盖。 */
