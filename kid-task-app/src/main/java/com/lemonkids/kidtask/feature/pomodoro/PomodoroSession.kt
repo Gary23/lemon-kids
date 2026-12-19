@@ -81,7 +81,7 @@ data class PomodoroStoredData(
  * 进行中的快照不会跨进程保存；App 关闭后重新打开不会恢复或补算。
  */
 object PomodoroRules {
-    val FOCUS_MINUTES = listOf(10, 15, 20, 25, 30, 35, 40)
+    val FOCUS_MINUTES = listOf(5, 10, 15, 20, 25, 30)
     val BREAK_MINUTES = listOf(3, 5, 10, 15)
     const val DEFAULT_FOCUS_MINUTES = 25
     const val DEFAULT_BREAK_MINUTES = 5
@@ -166,6 +166,27 @@ object PomodoroRules {
             breakEndsAtMillis = nowMillis + session.breakMinutes * MINUTE_MILLIS,
             pausedRemainingMillis = null,
             alert = PomodoroAlert.NONE
+        )
+    }
+
+    /** 构造休息准备态，用于设置弹窗直接切换到休息阶段或重置休息。 */
+    fun prepareBreak(
+        focusMinutes: Int,
+        breakMinutes: Int,
+        sessionId: String = UUID.randomUUID().toString()
+    ): PomodoroSession {
+        require(focusMinutes in FOCUS_MINUTES) { "专注时长不在允许范围内" }
+        require(breakMinutes in BREAK_MINUTES) { "休息时长不在允许范围内" }
+        return PomodoroSession(
+            sessionId = sessionId,
+            phase = PomodoroPhase.READY_FOR_BREAK,
+            focusMinutes = focusMinutes,
+            breakMinutes = breakMinutes,
+            focusStartedAtMillis = 0L,
+            focusEndsAtMillis = 0L,
+            breakEndsAtMillis = 0L,
+            alert = PomodoroAlert.NONE,
+            focusCompletionRecorded = true
         )
     }
 

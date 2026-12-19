@@ -246,15 +246,13 @@ class HomeViewModel @Inject constructor(
         _uiState.value.todayTasks.find { it.id == taskId }
 
     fun markTaskDone(taskId: String) {
-        if (taskId in _uiState.value.syncingTaskIds) return
-        _uiState.value = _uiState.value.copy(confirmDialogTaskId = taskId)
+        performTaskAction(taskId, completing = true)
     }
 
     fun confirmTaskDone(taskId: String) = performTaskAction(taskId, completing = true)
 
     fun markTaskUndo(taskId: String) {
-        if (taskId in _uiState.value.syncingTaskIds) return
-        _uiState.value = _uiState.value.copy(undoDialogTaskId = taskId)
+        performTaskAction(taskId, completing = false)
     }
 
     fun confirmTaskUndo(taskId: String) = performTaskAction(taskId, completing = false)

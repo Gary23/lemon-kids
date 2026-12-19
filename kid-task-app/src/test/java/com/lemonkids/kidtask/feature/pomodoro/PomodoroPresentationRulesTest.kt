@@ -22,16 +22,16 @@ class PomodoroPresentationRulesTest {
         }
     }
 
-    @Test fun `ready for break is empty red and waiting is empty blue`() {
-        listOf(
-            PomodoroPhase.READY_FOR_BREAK to PomodoroBand.ALERT_RED,
-            PomodoroPhase.WAITING to PomodoroBand.OCEAN_BLUE
-        ).forEach { (phase, band) ->
-            val state = focus.copy(phase = phase)
-            assertEquals(0f, PomodoroPresentationRules.fraction(state), 0f)
-            assertEquals("00:00", PomodoroPresentationRules.remainingText(state))
-            assertEquals(band, PomodoroPresentationRules.band(state))
-        }
+    @Test fun `ready for break shows full break duration and waiting shows full focus duration`() {
+        val readyForBreak = focus.copy(phase = PomodoroPhase.READY_FOR_BREAK)
+        assertEquals(1f, PomodoroPresentationRules.fraction(readyForBreak), 0f)
+        assertEquals("05:00", PomodoroPresentationRules.remainingText(readyForBreak))
+        assertEquals(PomodoroBand.OCEAN_BLUE, PomodoroPresentationRules.band(readyForBreak))
+
+        val waiting = focus.copy(phase = PomodoroPhase.WAITING)
+        assertEquals(1f, PomodoroPresentationRules.fraction(waiting), 0f)
+        assertEquals("10:00", PomodoroPresentationRules.remainingText(waiting))
+        assertEquals(PomodoroBand.OCEAN_BLUE, PomodoroPresentationRules.band(waiting))
     }
 
     @Test fun `break uses its own duration and blue band`() {

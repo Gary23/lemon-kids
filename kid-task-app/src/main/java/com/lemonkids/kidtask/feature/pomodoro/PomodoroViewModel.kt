@@ -56,8 +56,11 @@ class PomodoroViewModel @Inject constructor(
     fun pauseResume() = manager.pauseResume()
     fun stopAlert() = manager.stopAlert()
     fun endCycle() = manager.endCycle()
+    fun resetCurrentRound() = manager.resetCurrentRound()
     fun setDurations(focusMinutes: Int, breakMinutes: Int) =
         manager.setDurations(focusMinutes, breakMinutes)
+    fun applySettingsAndMode(focusMinutes: Int, breakMinutes: Int, isBreakMode: Boolean) =
+        manager.applySettingsAndMode(focusMinutes, breakMinutes, isBreakMode)
     fun refreshCounts() = manager.refreshCounts()
 
     override fun onCleared() {

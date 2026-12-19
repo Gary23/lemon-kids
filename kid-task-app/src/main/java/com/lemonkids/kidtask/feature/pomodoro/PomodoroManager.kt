@@ -116,6 +116,42 @@ class PomodoroManager @Inject constructor(
         publish(System.currentTimeMillis())
     }
 
+    /** 设置专注/休息时长并切换当前阶段，同时重置当前阶段倒计时（不自动开始）。 */
+    fun applySettingsAndMode(focusMinutes: Int, breakMinutes: Int, isBreakMode: Boolean) {
+        val sanitized = PomodoroRules.sanitizeSettings(focusMinutes, breakMinutes)
+        cancelAlertTimeout()
+        alertPlayer.stop()
+        ticker?.cancel()
+        ticker = null
+        val newSession = if (isBreakMode) {
+            PomodoroRules.prepareBreak(sanitized.focusMinutes, sanitized.breakMinutes)
+        } else {
+            null
+        }
+        data = data.copy(settings = sanitized, session = newSession)
+        persist()
+        publish(System.currentTimeMillis())
+        stopService()
+    }
+
+    /** 重置当前阶段倒计时至满时长并暂停等待手动开始。 */
+    fun resetCurrentRound() {
+        cancelAlertTimeout()
+        alertPlayer.stop()
+        ticker?.cancel()
+        ticker = null
+        val currentPhase = data.session?.phase
+        val resetSession = if (currentPhase == PomodoroPhase.BREAK || currentPhase == PomodoroPhase.READY_FOR_BREAK) {
+            PomodoroRules.prepareBreak(data.settings.focusMinutes, data.settings.breakMinutes)
+        } else {
+            null
+        }
+        data = data.copy(session = resetSession)
+        persist()
+        publish(System.currentTimeMillis())
+        stopService()
+    }
+
     /** 准备态开始专注，也用于等待态的“下一轮”。运行中重复调用不会重复开轮。 */
     fun startFocus() {
         if (childId == null) return
@@ -377,10 +413,12 @@ class PomodoroManager @Inject constructor(
             isPaused = session?.pausedRemainingMillis != null,
             focusMinutes = data.settings.focusMinutes,
             breakMinutes = data.settings.breakMinutes,
-            remainingMillis = if (session == null) {
-                data.settings.focusMinutes * PomodoroRules.MINUTE_MILLIS
-            } else {
-                PomodoroRules.remainingMillis(session, now)
+            remainingMillis = when {
+                session == null || session.phase == PomodoroPhase.WAITING ->
+                    data.settings.focusMinutes * PomodoroRules.MINUTE_MILLIS
+                session.phase == PomodoroPhase.READY_FOR_BREAK ->
+                    data.settings.breakMinutes * PomodoroRules.MINUTE_MILLIS
+                else -> PomodoroRules.remainingMillis(session, now)
             },
             alert = session?.alert ?: PomodoroAlert.NONE,
             todayDate = today,

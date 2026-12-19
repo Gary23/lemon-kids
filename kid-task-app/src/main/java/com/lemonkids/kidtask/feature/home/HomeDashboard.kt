@@ -1,121 +1,238 @@
 package com.lemonkids.kidtask.feature.home
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.lemonkids.kidtask.feature.pomodoro.PomodoroAlert
-import com.lemonkids.kidtask.feature.pomodoro.PomodoroPhase
-import com.lemonkids.kidtask.feature.pomodoro.PomodoroRules
+import com.lemonkids.kidtask.feature.pomodoro.PomodoroActions
+import com.lemonkids.kidtask.feature.pomodoro.PomodoroSidePanel
 import com.lemonkids.kidtask.feature.pomodoro.PomodoroUiState
-import com.lemonkids.kidtask.ui.components.StatusBadge
-import com.lemonkids.kidtask.ui.components.TaskCard
+import com.lemonkids.kidtask.ui.components.HomeTaskCard
 import com.lemonkids.kidtask.ui.components.TaskUiItem
 import com.lemonkids.kidtask.ui.components.assignTaskCategoryAppearances
 import com.lemonkids.kidtask.ui.components.stableTaskCategoryAppearance
 import com.lemonkids.kidtask.ui.theme.FreshMint
-import com.lemonkids.kidtask.ui.theme.FreshMintSoft
+import com.lemonkids.kidtask.ui.theme.KidTaskTheme
 import com.lemonkids.kidtask.ui.theme.Lemon
 import com.lemonkids.kidtask.ui.theme.LemonBorder
 import com.lemonkids.kidtask.ui.theme.SlateInk
 import com.lemonkids.kidtask.ui.theme.SlateMuted
 import com.lemonkids.kidtask.ui.theme.Strawberry
 import com.lemonkids.kidtask.ui.theme.StrawberrySoft
-import com.lemonkids.kidtask.ui.theme.KidTaskTheme
 
 @Composable
 fun HomeDashboard(
     state: HomeUiState,
     playingTaskId: String?,
     pomodoro: PomodoroUiState,
-    onPomodoroClick: () -> Unit,
+    pomodoroActions: PomodoroActions = PomodoroActions(),
     onSpeak: (TaskUiItem) -> Unit,
     onMarkDone: (String) -> Unit,
     onUndo: (String) -> Unit,
-    onPendingOrderChanged: (List<String>) -> Unit = {},
+    onActionFx: (taskId: String, completing: Boolean, centerInRoot: Offset) -> Unit = { _, _, _ -> },
+    onPomodoroCelebrate: (Offset) -> Unit = {},
     onRetryCategories: () -> Unit = {}
 ) {
-    val scrollState = rememberScrollState()
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(scrollState)
-            .padding(horizontal = 28.dp, vertical = 22.dp),
-        verticalArrangement = Arrangement.spacedBy(22.dp)
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 14.dp, vertical = 12.dp)
     ) {
-        if (!state.isInitialDataReady || (state.isLoading && state.todayTasks.isEmpty())) {
-            Box(modifier = Modifier.fillMaxWidth().height(260.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Lemon)
-            }
-        } else {
-            if (state.categoriesLoadFailed) {
-                CategoriesLoadFailedBanner(onRetry = onRetryCategories)
-            }
+        val pomoWidth = if (maxWidth >= 900.dp) 186.dp else 156.dp
 
-            val layout = buildHomeTaskLayout(state.todayTasks, state.categories.map { it.name }, state.pendingOrderIds)
-            ProgressHero(state.todayTasks.size, layout, pomodoro, onPomodoroClick)
+        Row(
+            modifier = Modifier.fillMaxSize(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            // 左侧：2×5 统一任务网格区
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxHeight(),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (!state.isInitialDataReady || (state.isLoading && state.todayTasks.isEmpty())) {
+                    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(color = Lemon)
+                    }
+                } else {
+                    if (state.categoriesLoadFailed) {
+                        CategoriesLoadFailedBanner(onRetry = onRetryCategories)
+                    }
 
-            if (state.allTasksDoneToday && state.todayTasks.isNotEmpty()) {
-                Surface(shape = RoundedCornerShape(28.dp), color = FreshMintSoft, border = BorderStroke(1.dp, FreshMint)) {
-                    Text("🎉 太棒了！今天的任务全部完成啦！", modifier = Modifier.fillMaxWidth().padding(20.dp),
-                        color = SlateInk, fontSize = 19.sp, fontWeight = FontWeight.ExtraBold)
+                    val layout = buildHomeTaskLayout(state.todayTasks, state.categories.map { it.name }, null)
+                    val orderedTasks = layout.pending + layout.completed
+                    val totalEarnedPoints = state.todayTasks.sumOf { it.rewardPoints }
+
+                    AnimatedVisibility(
+                        visible = state.allTasksDoneToday && state.todayTasks.isNotEmpty(),
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        AllDoneCelebrationStrip(totalEarnedPoints = totalEarnedPoints)
+                    }
+
+                    if (orderedTasks.isEmpty()) {
+                        Box(modifier = Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            EmptyHomeTasks()
+                        }
+                    } else {
+                        val categoryIds = state.categories.associate { it.name to it.id }
+                        val categoryAppearances = assignTaskCategoryAppearances(state.todayTasks.map { task ->
+                            task.sourceCategoryId ?: categoryIds[task.category] ?: task.category
+                        })
+
+                        BoxWithConstraints(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                        ) {
+                            val verticalGap = 8.dp
+                            val fitsOneScreen = orderedTasks.size <= 10
+                            val cardHeight = if (fitsOneScreen) {
+                                ((maxHeight - verticalGap * 4) / 5f).coerceIn(68.dp, 124.dp)
+                            } else {
+                                80.dp
+                            }
+
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(2),
+                                modifier = Modifier.fillMaxSize(),
+                                verticalArrangement = Arrangement.spacedBy(verticalGap),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                userScrollEnabled = !fitsOneScreen || maxHeight < 372.dp
+                            ) {
+                                items(
+                                    items = orderedTasks,
+                                    key = { it.id }
+                                ) { task ->
+                                    val visualKey = task.sourceCategoryId ?: categoryIds[task.category] ?: task.category
+                                    val (categoryColor, _) = categoryAppearances[visualKey]
+                                        ?: stableTaskCategoryAppearance(visualKey)
+                                    val isDone = task.status == "DONE" || task.status == "VERIFIED"
+                                    val isExpired = task.status == "EXPIRED" || task.status == "REJECTED"
+
+                                    HomeTaskCard(
+                                        task = task,
+                                        isPlaying = playingTaskId == task.id,
+                                        categoryColor = categoryColor,
+                                        isDone = isDone,
+                                        isExpired = isExpired,
+                                        onSpeak = { onSpeak(task) },
+                                        onMarkDone = onMarkDone,
+                                        onUndo = onUndo,
+                                        actionsEnabled = task.id !in state.syncingTaskIds,
+                                        onActionFx = onActionFx,
+                                        minHeight = cardHeight,
+                                        modifier = Modifier.animateItem(
+                                            placementSpec = spring(
+                                                stiffness = Spring.StiffnessMediumLow,
+                                                dampingRatio = Spring.DampingRatioNoBouncy
+                                            )
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
-            if (state.todayTasks.isEmpty()) {
-                EmptyHomeTasks()
-            } else {
-                val completed = layout.completed
-                val pending = layout.pending
-                val categoryIds = state.categories.associate { it.name to it.id }
-                val categoryAppearances = assignTaskCategoryAppearances(state.todayTasks.map { task ->
-                    task.sourceCategoryId ?: categoryIds[task.category] ?: task.category
-                })
-
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
-                    PendingTaskDragColumn(pending, categoryIds, categoryAppearances,
-                        playingTaskId, state.syncingTaskIds,
-                        scrollState, onSpeak, onMarkDone, onUndo, onPendingOrderChanged,
-                        Modifier.weight(1.25f))
-                    CompletedTaskColumn(completed, categoryIds, categoryAppearances,
-                        playingTaskId, state.syncingTaskIds,
-                        onSpeak, onMarkDone, onUndo, Modifier.weight(0.75f))
-                }
-            }
+            // 右侧：常驻精简番茄钟区
+            PomodoroSidePanel(
+                state = pomodoro,
+                onStartFocus = pomodoroActions.onStartFocus,
+                onStartBreak = pomodoroActions.onStartBreak,
+                onPauseResume = pomodoroActions.onPauseResume,
+                onReset = pomodoroActions.onReset,
+                onStopAlert = pomodoroActions.onStopAlert,
+                onApplySettings = pomodoroActions.onApplySettings,
+                onCelebrateCenter = onPomodoroCelebrate,
+                modifier = Modifier.width(pomoWidth)
+            )
         }
-        Spacer(Modifier.height(12.dp))
+    }
+}
+
+@Composable
+private fun AllDoneCelebrationStrip(totalEarnedPoints: Int) {
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.dp, Color(0xFF86EFAC))
+    ) {
+        Row(
+            modifier = Modifier
+                .background(Brush.horizontalGradient(listOf(Color(0xFFDCFCE7), Color(0xFFFEF9C3))))
+                .padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                "🎉 太棒了！今天的任务已经全部完成啦！",
+                color = Color(0xFF14532D),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+            Text(
+                text = buildAnnotatedString {
+                    append("今日共收获 ⭐ ")
+                    withStyle(SpanStyle(fontWeight = FontWeight.Black)) {
+                        append("$totalEarnedPoints")
+                    }
+                    append(" 积分")
+                },
+                color = Color(0xFF14532D),
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+        }
     }
 }
 
@@ -124,30 +241,31 @@ fun HomeDashboard(
 private fun CategoriesLoadFailedBanner(onRetry: () -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(14.dp),
         color = StrawberrySoft,
         border = BorderStroke(1.dp, Strawberry)
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
                 "分类暂时无法加载，任务仍可正常使用",
                 modifier = Modifier.weight(1f),
                 color = SlateInk,
-                fontSize = 15.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
                 "重试",
                 modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
                     .clickable(role = Role.Button, onClick = onRetry)
                     .semantics { contentDescription = "重新加载任务分类" }
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                    .padding(horizontal = 10.dp, vertical = 4.dp),
                 color = Strawberry,
-                fontSize = 15.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold
             )
         }
@@ -155,172 +273,33 @@ private fun CategoriesLoadFailedBanner(onRetry: () -> Unit) {
 }
 
 @Composable
-private fun ProgressHero(
-    total: Int,
-    layout: HomeTaskLayout,
-    pomodoro: PomodoroUiState,
-    onPomodoroClick: () -> Unit
-) {
-    val completed = layout.completed.size
-    val progress = layout.progressPercent / 100f
-    Surface(
-        modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(32.dp), color = Color(0xFFEFF4FF),
-        border = BorderStroke(1.dp, Color(0xFFDCE9FF).copy(alpha = 0.5f)), shadowElevation = 2.dp
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(24.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(20.dp)
-        ) {
-            ProgressRing(progress, completed, total, Modifier.size(80.dp))
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("今日已完成 $completed/$total 项 (${layout.progressPercent}%)", color = Color(0xFF0D1C2E),
-                    fontSize = 25.sp, fontWeight = FontWeight.ExtraBold)
-                Text(if (total == 0) "今天还没有安排任务" else if (completed == total) "太棒啦，今天的成长任务全部完成！"
-                    else "再完成 ${total - completed} 个任务，就能点亮更多星星！", color = Color(0xFF4D4632), fontSize = 15.sp)
-            }
-            PomodoroEntry(pomodoro, onPomodoroClick)
-        }
-    }
-}
-
-@Composable
-private fun ProgressRing(progress: Float, completed: Int, total: Int, modifier: Modifier = Modifier) {
-    Box(modifier = modifier.background(Color.White, CircleShape), contentAlignment = Alignment.Center) {
-        CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(64.dp),
-            color = FreshMint, trackColor = LemonBorder.copy(alpha = 0.5f), strokeWidth = 6.dp)
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("${(progress * 100).toInt()}%", color = Color(0xFF0D1C2E), fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-            Text("$completed / $total", color = Color(0xFF4D4632), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-        }
-    }
-}
-
-@Composable
-private fun PomodoroEntry(state: PomodoroUiState, onClick: () -> Unit) {
-    val alerting = state.alert != PomodoroAlert.NONE
-    val status = when {
-        state.alert == PomodoroAlert.FOCUS_END -> "🔔 提醒中 · 专注完成"
-        state.alert == PomodoroAlert.BREAK_END -> "🔔 提醒中 · 休息结束"
-        state.phase == PomodoroPhase.READY_FOR_BREAK -> "专注完成 · 开始休息"
-        state.phase == PomodoroPhase.FOCUS -> "${if (state.isPaused) "专注已暂停" else "专注中"} · ${PomodoroRules.formatRemaining(state.remainingMillis)}"
-        state.phase == PomodoroPhase.BREAK -> "${if (state.isPaused) "休息已暂停" else "休息中"} · ${PomodoroRules.formatRemaining(state.remainingMillis)}"
-        state.phase == PomodoroPhase.WAITING -> "休息完成 · 开始下一轮"
-        else -> "今日收获 ${state.todayCount?.let { "$it 个" } ?: "暂无"}"
-    }
-    val running = state.phase == PomodoroPhase.FOCUS || state.phase == PomodoroPhase.BREAK
-    val accent = if (alerting || running) Strawberry else SlateMuted
-    Surface(
-        modifier = Modifier
-            .clickable(role = Role.Button, onClick = onClick)
-            .semantics { contentDescription = "打开番茄钟，$status" },
-        shape = RoundedCornerShape(20.dp),
-        color = Color.White,
-        border = BorderStroke(1.dp, LemonBorder)
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Surface(shape = CircleShape, color = StrawberrySoft) {
-                Box(Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                    Text("🍅", fontSize = 22.sp)
-                }
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("番茄钟", color = SlateInk, fontSize = 14.sp, fontWeight = FontWeight.ExtraBold)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    Text(status, color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-                    if (running || alerting) {
-                        Text(state.todayCount?.let { "· 今日 $it 个" } ?: "· 今日 暂无",
-                            color = SlateMuted, fontSize = 10.sp, maxLines = 1)
-                    }
-                }
-            }
-            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = SlateMuted,
-                modifier = Modifier.size(19.dp))
-        }
-    }
-}
-
-@Composable
-private fun CompletedTaskColumn(
-    tasks: List<TaskUiItem>,
-    categoryIds: Map<String, String>,
-    categoryAppearances: Map<String, Pair<Color, String>>,
-    playingTaskId: String?,
-    syncingTaskIds: Set<String>,
-    onSpeak: (TaskUiItem) -> Unit,
-    onMarkDone: (String) -> Unit,
-    onUndo: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.width(12.dp).height(28.dp).background(FreshMint, CircleShape))
-            Text("今天已完成", modifier = Modifier.weight(1f), color = SlateInk, fontSize = 21.sp,
-                fontWeight = FontWeight.ExtraBold)
-            StatusBadge("${tasks.size} 项", FreshMintSoft, FreshMint)
-        }
-        if (tasks.isEmpty()) {
-            Surface(shape = RoundedCornerShape(26.dp), color = Color.White,
-                border = BorderStroke(1.dp, LemonBorder.copy(alpha = 0.5f))) {
-                Text("完成任务后，星星会出现在这里 ✨",
-                    modifier = Modifier.fillMaxWidth().padding(25.dp), color = SlateMuted, fontSize = 14.sp)
-            }
-        }
-        tasks.forEach { task ->
-            key(task.id) {
-                val visualKey = task.sourceCategoryId ?: categoryIds[task.category] ?: task.category
-                val (categoryColor, _) = categoryAppearances[visualKey]
-                    ?: stableTaskCategoryAppearance(visualKey)
-                Column {
-                    TaskCard(task, playingTaskId == task.id, categoryColor,
-                        categoryColor.copy(alpha = 0.12f),
-                        onSpeak = { onSpeak(task) }, onMarkDone = onMarkDone, onUndo = onUndo)
-                    if (task.id in syncingTaskIds) {
-                        Text("正在同步任务…", color = SlateMuted, fontSize = 12.sp,
-                            modifier = Modifier.padding(start = 10.dp, top = 14.dp))
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun EmptyHomeTasks() {
-    Surface(shape = RoundedCornerShape(28.dp), color = Color.White, border = BorderStroke(1.dp, LemonBorder)) {
-        Column(modifier = Modifier.fillMaxWidth().padding(32.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = FreshMint, modifier = Modifier.size(54.dp))
-            Spacer(Modifier.height(12.dp))
-            Text("今天还没有任务～", color = SlateInk, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-            Text("新任务出现时会自动显示在这里", color = SlateMuted, fontSize = 14.sp)
+    Surface(shape = RoundedCornerShape(24.dp), color = Color.White, border = BorderStroke(1.dp, LemonBorder)) {
+        Column(modifier = Modifier.fillMaxWidth().padding(28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = FreshMint, modifier = Modifier.size(48.dp))
+            Spacer(Modifier.height(10.dp))
+            Text("今天还没有任务～", color = SlateInk, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+            Text("新任务出现时会自动显示在这里", color = SlateMuted, fontSize = 13.sp)
         }
     }
 }
 
-@Preview(name = "今日任务 · 横屏平板", widthDp = 1024, heightDp = 768, showBackground = true)
+@Preview(name = "今日任务 · 横屏平板", widthDp = 1024, heightDp = 640, showBackground = true)
 @Composable
 private fun HomeDashboardTabletPreview() {
-    HomeDashboardPreviewContent()
-}
-
-@Composable
-private fun HomeDashboardPreviewContent() {
     val previewTasks = listOf(
-        TaskUiItem("preview-reading", "朗读一篇小故事", "读完后说说最喜欢的角色", "PENDING", "阅读", dueTime = "18:00", rewardPoints = 2, penaltyPoints = 0),
-        TaskUiItem("preview-sport", "跳绳十分钟", status = "DONE", category = "运动", dueTime = null, rewardPoints = 1, penaltyPoints = 0)
+        TaskUiItem("1", "朗读语文课文", "朗读《小蝌蚪找妈妈》两遍，注意标点停顿和感情起伏，声音要洪亮不漏字", "PENDING", "语文", dueTime = "18:00", rewardPoints = 10, penaltyPoints = 0),
+        TaskUiItem("2", "口算练习 2 页", "完成第 18-19 页 100 以内进位加法，做完自己检查一遍再找爸爸批改", "PENDING", "数学", dueTime = null, rewardPoints = 15, penaltyPoints = 0),
+        TaskUiItem("3", "整理书包和文具", "削好铅笔放进笔袋", "DONE", "习惯", dueTime = null, rewardPoints = 5, penaltyPoints = 0)
     )
     KidTaskTheme {
         HomeDashboard(
-            state = HomeUiState(todayTasks = previewTasks, points = 18, isInitialDataReady = true),
+            state = HomeUiState(todayTasks = previewTasks, points = 128, isInitialDataReady = true),
             playingTaskId = null,
-            pomodoro = PomodoroUiState().let { it.copy(countsByDate = mapOf(it.todayDate to 3)) },
-            onPomodoroClick = {},
-            onSpeak = {}, onMarkDone = {}, onUndo = {}
+            pomodoro = PomodoroUiState().let { it.copy(countsByDate = mapOf(it.todayDate to 2)) },
+            onSpeak = {},
+            onMarkDone = {},
+            onUndo = {}
         )
     }
 }

@@ -52,13 +52,14 @@ class CalendarStateTest {
     }
 
     @Test
-    fun taskOrderUsesDueTimeWithoutMovingCompletedToEnd() {
-        val tasks = listOf(task("DONE").copy(dueTime = "08:00"),
-            task("PENDING").copy(dueTime = null), task("VERIFIED").copy(dueTime = "09:00"),
-            task("REJECTED").copy(dueTime = null))
-        assertEquals(listOf(tasks[0], tasks[2], tasks[1], tasks[3]), sortCalendarTasks(tasks))
-        assertEquals(listOf(tasks[0], tasks[2], tasks[1], tasks[3]),
-            sortCalendarTasks(listOf(tasks[2], tasks[1], tasks[0], tasks[3])))
+    fun taskOrderPlacesPendingBeforeCompletedAndSortsByDueTime() {
+        val doneEarly = task("DONE").copy(dueTime = "08:00")
+        val pendingLate = task("PENDING").copy(dueTime = "10:00")
+        val verified = task("VERIFIED").copy(dueTime = "09:00")
+        val rejected = task("REJECTED").copy(dueTime = null)
+        val expected = listOf(pendingLate, rejected, doneEarly, verified)
+        assertEquals(expected, sortCalendarTasks(listOf(doneEarly, pendingLate, verified, rejected)))
+        assertEquals(expected, sortCalendarTasks(listOf(verified, rejected, doneEarly, pendingLate)))
     }
 
     private fun task(status: String, points: Int = 1) = TaskUiItem(

@@ -2,14 +2,72 @@ package com.lemonkids.kidtask.util
 
 import android.content.Context
 import android.media.AudioAttributes
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.speech.tts.Voice
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicLong
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+
+/**
+ * 纯状态跟踪器：维护当前朗读任务 ID 与递增唯一 utteranceId，
+ * 确保旧朗读（如被 QUEUE_FLUSH 中断）的回调或兜底超时不会误清空新朗读的状态。
+ */
+internal class KidTtsSpeakingTracker {
+    private val lock = Any()
+    private val utteranceSeq = AtomicLong(0L)
+    private var activeUtteranceId: String? = null
+
+    private val _speakingTaskId = MutableStateFlow<String?>(null)
+    val speakingTaskId: StateFlow<String?> = _speakingTaskId.asStateFlow()
+
+    fun isSpeakingTask(taskId: String): Boolean = _speakingTaskId.value == taskId
+
+    fun startSpeaking(taskId: String): String = synchronized(lock) {
+        val utteranceId = "$taskId#${utteranceSeq.incrementAndGet()}"
+        activeUtteranceId = utteranceId
+        _speakingTaskId.value = taskId
+        utteranceId
+    }
+
+    fun onUtteranceStart(utteranceId: String?) {
+        // 乐观进入朗读态后仅核对当前活跃 utteranceId，忽略过期回调
+        synchronized(lock) {
+            if (utteranceId == null || utteranceId != activeUtteranceId) return
+        }
+    }
+
+    fun onUtteranceFinished(utteranceId: String?): Boolean = synchronized(lock) {
+        if (utteranceId == null || utteranceId != activeUtteranceId) {
+            return false
+        }
+        activeUtteranceId = null
+        _speakingTaskId.value = null
+        true
+    }
+
+    fun onFallbackTimeout(utteranceId: String): Boolean = synchronized(lock) {
+        if (utteranceId != activeUtteranceId) {
+            return false
+        }
+        activeUtteranceId = null
+        _speakingTaskId.value = null
+        true
+    }
+
+    fun clear() = synchronized(lock) {
+        activeUtteranceId = null
+        _speakingTaskId.value = null
+    }
+}
 
 /**
  * 儿童端文本转语音管理器，使用Android内置TTS引擎，模拟小朋友女生音色。
@@ -28,8 +86,13 @@ class KidTtsManager @Inject constructor(
     @Volatile
     private var _ready = false
 
-    @Volatile
-    var onSpeakingChanged: ((String?) -> Unit)? = null
+    private val speakingTracker = KidTtsSpeakingTracker()
+
+    /** 当前正在朗读的任务 ID，无朗读时为 null */
+    val speakingTaskId: StateFlow<String?> = speakingTracker.speakingTaskId
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var fallbackResetRunnable: Runnable? = null
 
     init {
         tts = TextToSpeech(context) { status ->
@@ -49,20 +112,26 @@ class KidTtsManager @Inject constructor(
         )
         tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
             override fun onStart(utteranceId: String?) {
-                onSpeakingChanged?.invoke(utteranceId)
+                speakingTracker.onUtteranceStart(utteranceId)
             }
 
             override fun onDone(utteranceId: String?) {
-                onSpeakingChanged?.invoke(null)
+                if (speakingTracker.onUtteranceFinished(utteranceId)) {
+                    cancelFallback()
+                }
             }
 
             @Deprecated("Deprecated in Java")
             override fun onError(utteranceId: String?) {
-                onSpeakingChanged?.invoke(null)
+                if (speakingTracker.onUtteranceFinished(utteranceId)) {
+                    cancelFallback()
+                }
             }
 
             override fun onError(utteranceId: String?, errorCode: Int) {
-                onSpeakingChanged?.invoke(null)
+                if (speakingTracker.onUtteranceFinished(utteranceId)) {
+                    cancelFallback()
+                }
             }
         })
     }
@@ -159,6 +228,10 @@ class KidTtsManager @Inject constructor(
      * @param description 任务描述（可选，为空时只读标题）
      */
     fun speak(taskId: String, title: String, description: String?) {
+        if (speakingTracker.isSpeakingTask(taskId)) {
+            stop()
+            return
+        }
         val t = this.tts ?: return
         val text = buildString {
             append(title)
@@ -169,17 +242,45 @@ class KidTtsManager @Inject constructor(
             }
         }
 
-        t.speak(text, TextToSpeech.QUEUE_FLUSH, null, taskId)
+        // 乐观进入朗读态并生成唯一 utteranceId，避免引擎延迟或旧回调竞态
+        val utteranceId = speakingTracker.startSpeaking(taskId)
+        scheduleFallback(utteranceId, text.length)
+        val result = t.speak(text, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        if (result == TextToSpeech.ERROR) {
+            cancelFallback()
+            speakingTracker.onUtteranceFinished(utteranceId)
+        }
     }
 
     fun stop() {
+        cancelFallback()
+        speakingTracker.clear()
         tts?.stop()
     }
 
     fun shutdown() {
+        cancelFallback()
+        speakingTracker.clear()
         tts?.stop()
         tts?.shutdown()
         tts = null
         _ready = false
+    }
+
+    @Synchronized
+    private fun cancelFallback() {
+        fallbackResetRunnable?.let { mainHandler.removeCallbacks(it) }
+        fallbackResetRunnable = null
+    }
+
+    @Synchronized
+    private fun scheduleFallback(utteranceId: String, textLength: Int) {
+        cancelFallback()
+        val timeoutMs = (textLength * 280L).coerceIn(2500L, 15000L)
+        val runnable = Runnable {
+            speakingTracker.onFallbackTimeout(utteranceId)
+        }
+        fallbackResetRunnable = runnable
+        mainHandler.postDelayed(runnable, timeoutMs)
     }
 }

@@ -1,5 +1,7 @@
 package com.lemonkids.kidtask.feature.calendar
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -8,62 +10,63 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lemonkids.kidtask.di.KidTtsEntryPoint
-import com.lemonkids.kidtask.ui.components.TaskConfirmDialog
+import com.lemonkids.kidtask.feature.home.HomeFxController
+import com.lemonkids.kidtask.feature.home.rememberHomeFxController
+import com.lemonkids.kidtask.ui.components.HomeTaskCard
 import com.lemonkids.kidtask.ui.components.TaskUiItem
-import com.lemonkids.kidtask.ui.components.UndoConfirmDialog
+import com.lemonkids.kidtask.ui.components.assignTaskCategoryAppearances
+import com.lemonkids.kidtask.ui.components.stableTaskCategoryAppearance
 import com.lemonkids.kidtask.ui.theme.Canvas
 import com.lemonkids.kidtask.ui.theme.FreshMint
-import com.lemonkids.kidtask.ui.theme.FreshMintSoft
 import com.lemonkids.kidtask.ui.theme.Lemon
 import com.lemonkids.kidtask.ui.theme.SlateInk
 import com.lemonkids.kidtask.ui.theme.SlateMuted
 import com.lemonkids.kidtask.ui.theme.Strawberry
-import com.lemonkids.kidtask.ui.theme.StrawberrySoft
-import com.lemonkids.kidtask.util.KidTtsManager
 import dagger.hilt.android.EntryPointAccessors
 import java.time.LocalDate
 import java.time.YearMonth
@@ -71,60 +74,133 @@ import java.time.YearMonth
 private val WeekLabels = listOf("周日", "周一", "周二", "周三", "周四", "周五", "周六")
 private val CalendarTile = Color(0xFFEDF4FF)
 private val CalendarBorder = Color(0xFFE7EDF6)
-private val PendingTile = Color(0xFFFFFBEB)
-private val PendingBorder = Color(0xFFFCD34D)
-private val DoneTile = Color(0xFFECFDF5)
-private val DoneBorder = Color(0xFFA7F3D0)
-private val NeutralTile = Color(0xFFF5F7FA)
 
 @Composable
-fun CalendarScreen(viewModel: CalendarViewModel = hiltViewModel()) {
+fun CalendarScreen(
+    viewModel: CalendarViewModel = hiltViewModel(),
+    fxController: HomeFxController = rememberHomeFxController(),
+    onPointsImpact: () -> Unit = {},
+    onPointsDrop: () -> Unit = {}
+) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val today = LocalDate.now()
     val appContext = androidx.compose.ui.platform.LocalContext.current.applicationContext
     val ttsManager = remember {
         EntryPointAccessors.fromApplication(appContext, KidTtsEntryPoint::class.java).ttsManager()
     }
-    var playingTaskId by remember { mutableStateOf<String?>(null) }
-    DisposableEffect(ttsManager) {
-        ttsManager.onSpeakingChanged = { taskId -> playingTaskId = taskId }
-        onDispose { ttsManager.onSpeakingChanged = null }
+    val playingTaskId by ttsManager.speakingTaskId.collectAsStateWithLifecycle()
+
+    val selectedTasks = sortCalendarTasks(uiState.tasksByDate[uiState.selectedDate].orEmpty())
+    val categoryAppearances = assignTaskCategoryAppearances(selectedTasks.map { task ->
+        task.sourceCategoryId ?: task.category
+    })
+    val onActionFx: (String, Boolean, Offset) -> Unit = { _, completing, centerInRoot ->
+        val pillCenter = fxController.pointsPillCenterInRoot
+        if (completing) {
+            fxController.spawnConfettiBurst(centerInRoot, count = 16)
+            if (pillCenter != Offset.Zero) {
+                fxController.spawnFlyStar(
+                    startInRoot = centerInRoot,
+                    endInRoot = pillCenter,
+                    isReverse = false,
+                    onArrive = onPointsImpact
+                )
+            } else {
+                onPointsImpact()
+            }
+        } else {
+            fxController.spawnUndoSparkles(centerInRoot)
+            onPointsDrop()
+            if (pillCenter != Offset.Zero) {
+                fxController.spawnFlyStar(
+                    startInRoot = pillCenter,
+                    endInRoot = centerInRoot,
+                    isReverse = true
+                )
+            }
+        }
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = Canvas) {
         Box(Modifier.fillMaxSize()) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
                 val wide = maxWidth >= 780.dp
-                Column(
-                    Modifier.fillMaxSize().verticalScroll(rememberScrollState())
-                        .padding(horizontal = 20.dp, vertical = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
-                    CalendarHeader(uiState.year, uiState.month, viewModel::shiftMonth, viewModel::goToToday)
-                    if (wide) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                            Column(Modifier.weight(7f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (wide) {
+                    Column(
+                        Modifier.fillMaxSize()
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        CalendarHeader(uiState.year, uiState.month, viewModel::shiftMonth, viewModel::goToToday)
+                        Row(
+                            Modifier.weight(1f).fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            Column(
+                                Modifier.weight(7f)
+                                    .fillMaxHeight()
+                                    .verticalScroll(rememberScrollState()),
+                                verticalArrangement = Arrangement.spacedBy(16.dp)
+                            ) {
                                 CalendarMonthPanel(uiState, today, viewModel::selectDate)
                             }
-                            Column(Modifier.weight(5f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                SelectedDayHeader(uiState)
-                                CalendarTaskList(uiState.tasksByDate[uiState.selectedDate].orEmpty(), playingTaskId,
-                                    ttsManager, viewModel::markTaskDone, viewModel::markTaskUndo)
+                            Box(
+                                Modifier.weight(5f)
+                                    .fillMaxHeight()
+                            ) {
+                                if (selectedTasks.isEmpty()) {
+                                    EmptyCalendarTasks()
+                                } else {
+                                    LazyColumn(
+                                        modifier = Modifier.fillMaxSize(),
+                                        verticalArrangement = Arrangement.spacedBy(9.dp),
+                                        contentPadding = PaddingValues(bottom = 12.dp)
+                                    ) {
+                                        calendarTaskItems(
+                                            tasks = selectedTasks,
+                                            categoryAppearances = categoryAppearances,
+                                            playingTaskId = playingTaskId,
+                                            syncingTaskIds = uiState.syncingTaskIds,
+                                            onSpeak = { task -> ttsManager.speak(task.id, task.title, task.description) },
+                                            onMarkDone = viewModel::markTaskDone,
+                                            onUndo = viewModel::markTaskUndo,
+                                            onActionFx = onActionFx
+                                        )
+                                    }
+                                }
                             }
                         }
-                    } else {
-                        CalendarMonthPanel(uiState, today, viewModel::selectDate)
-                        SelectedDayHeader(uiState)
-                        CalendarTaskList(uiState.tasksByDate[uiState.selectedDate].orEmpty(), playingTaskId,
-                            ttsManager, viewModel::markTaskDone, viewModel::markTaskUndo)
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        item(key = "calendar_header") {
+                            CalendarHeader(uiState.year, uiState.month, viewModel::shiftMonth, viewModel::goToToday)
+                        }
+                        item(key = "calendar_month") {
+                            CalendarMonthPanel(uiState, today, viewModel::selectDate)
+                        }
+                        if (selectedTasks.isEmpty()) {
+                            item(key = "calendar_empty") {
+                                EmptyCalendarTasks()
+                            }
+                        } else {
+                            calendarTaskItems(
+                                tasks = selectedTasks,
+                                categoryAppearances = categoryAppearances,
+                                playingTaskId = playingTaskId,
+                                syncingTaskIds = uiState.syncingTaskIds,
+                                onSpeak = { task -> ttsManager.speak(task.id, task.title, task.description) },
+                                onMarkDone = viewModel::markTaskDone,
+                                onUndo = viewModel::markTaskUndo,
+                                onActionFx = onActionFx
+                            )
+                        }
                     }
                 }
-            }
-            uiState.confirmDialogTaskId?.let { taskId ->
-                TaskConfirmDialog(onClose = viewModel::dismissConfirmDialog, onConfirm = { viewModel.confirmTaskDone(taskId) })
-            }
-            uiState.undoDialogTaskId?.let { taskId ->
-                UndoConfirmDialog(onClose = viewModel::dismissUndoDialog, onConfirm = { viewModel.confirmTaskUndo(taskId) })
             }
             uiState.actionError?.let { error ->
                 AlertDialog(
@@ -299,121 +375,59 @@ private fun DayCell(date: LocalDate, summary: DayTaskSummary, today: LocalDate, 
 }
 
 @Composable
-private fun SelectedDayHeader(state: CalendarUiState) {
-    val selected = LocalDate.parse(state.selectedDate)
-    val summary = state.selectedSummary
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = Color.White,
-        border = BorderStroke(1.dp, CalendarBorder), shadowElevation = 2.dp) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.width(8.dp).height(32.dp).clip(CircleShape).background(Lemon))
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("${selected.monthValue}月${selected.dayOfMonth}日 · ${WeekLabels[selected.dayOfWeek.value % 7]}",
-                        fontSize = 19.sp, fontWeight = FontWeight.ExtraBold, color = SlateInk)
-                    Text("今日打卡计划与成长记录", fontSize = 11.sp, color = SlateMuted)
-                }
-                Surface(shape = CircleShape, color = FreshMintSoft) {
-                    Text("已完成 ${summary.completed} / ${summary.total}", Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        fontSize = 12.sp, color = Color(0xFF166534), fontWeight = FontWeight.Bold)
-                }
-            }
-            val tomatoCount = state.pomodoroCountsByDate[state.selectedDate]
-            Surface(shape = CircleShape, color = StrawberrySoft) {
-                Text(
-                    "🍅 当日番茄 ${tomatoCount?.let { "$it 个" } ?: "暂无"}",
-                    Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    fontSize = 12.sp, color = Color(0xFF9F1239), fontWeight = FontWeight.Bold
-                )
-            }
-            Box(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(CalendarTile)) {
-                if (summary.total > 0) Box(Modifier.fillMaxWidth(summary.completed.toFloat() / summary.total)
-                    .height(10.dp).clip(CircleShape).background(FreshMint))
-            }
-        }
-    }
-}
-
-@Composable
-private fun CalendarTaskList(tasks: List<TaskUiItem>, playingTaskId: String?, ttsManager: KidTtsManager,
-    onMarkDone: (String) -> Unit, onUndo: (String) -> Unit) {
-    if (tasks.isEmpty()) {
-        Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(18.dp), color = CalendarTile) {
-            Text("这一天没有任务，好好玩耍吧！", Modifier.padding(20.dp), color = SlateMuted,
-                textAlign = TextAlign.Center)
-        }
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-            tasks.forEach { task ->
-                CalendarTaskCard(task, playingTaskId == task.id,
-                    onSpeak = { ttsManager.speak(task.id, task.title, task.description) },
-                    onMarkDone = onMarkDone, onUndo = onUndo)
-            }
-        }
-    }
-}
-
-@Composable
-private fun CalendarTaskCard(task: TaskUiItem, isPlaying: Boolean, onSpeak: () -> Unit,
-    onMarkDone: (String) -> Unit, onUndo: (String) -> Unit) {
-    val done = task.status == "DONE" || task.status == "VERIFIED"
-    val expired = task.status == "EXPIRED" || task.status == "REJECTED"
-    val background = if (done) DoneTile else if (expired) NeutralTile else PendingTile
-    val border = if (done) DoneBorder else if (expired) CalendarBorder else PendingBorder
-    val accent = if (done) Color(0xFF166534) else if (expired) SlateMuted else Color(0xFF92400E)
-    val detail = when {
-        done -> "已完成 · 获得 ${task.rewardPoints} 颗星"
-        task.status == "REJECTED" -> "已驳回 · 可重新打卡"
-        expired -> "已过期 · 可补做"
-        else -> "待打卡 · 可获得 ${task.rewardPoints} 颗星"
-    }
-    val extra = listOf(task.description.takeIf { it.isNotBlank() },
-        task.dueTime?.takeIf { it.isNotBlank() }?.let { "时间 $it" }).filterNotNull().joinToString(" · ")
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp), color = background,
-        border = BorderStroke(if (done || expired) 1.dp else 2.dp, border)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Surface(shape = CircleShape, color = if (done) Color(0xFFA7F3D0) else if (expired) CalendarTile else Color(0xFFFDE68A)) {
-                        Text(task.category.ifBlank { "任务" }, Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
-                            fontSize = 10.sp, fontWeight = FontWeight.Bold, color = accent, maxLines = 1)
-                    }
-                    Text(task.title, Modifier.weight(1f), fontSize = 14.sp, fontWeight = FontWeight.Bold,
-                        color = SlateInk, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Text(if (extra.isBlank()) detail else "$detail · $extra", fontSize = 11.sp,
-                    color = accent, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            }
-            Box(Modifier.size(32.dp).clip(CircleShape)
-                .clickable(role = Role.Button, onClick = onSpeak)
-                .semantics { contentDescription = "朗读任务" }, contentAlignment = Alignment.Center) {
-                Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null,
-                    tint = if (isPlaying) Strawberry else accent, modifier = Modifier.size(18.dp))
-            }
-            CalendarTaskActionButton(done) {
-                if (done) onUndo(task.id) else onMarkDone(task.id)
-            }
-        }
-    }
-}
-
-@Composable
-private fun CalendarTaskActionButton(done: Boolean, onClick: () -> Unit) {
+private fun EmptyCalendarTasks() {
     Surface(
-        modifier = Modifier.clickable(role = Role.Button, onClick = onClick),
-        shape = CircleShape,
-        color = if (done) Color.White else Lemon,
-        border = if (done) BorderStroke(1.dp, Color(0xFF6EE7B7)) else null,
-        shadowElevation = if (done) 1.dp else 3.dp
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = CalendarTile
     ) {
         Text(
-            if (done) "撤销" else "打卡",
-            Modifier.padding(horizontal = 16.dp, vertical = if (done) 7.dp else 8.dp),
-            color = if (done) Color(0xFF047857) else Color(0xFF6C5700),
-            fontSize = 12.sp,
-            fontWeight = FontWeight.ExtraBold,
-            maxLines = 1
+            text = "这一天没有任务，好好玩耍吧！",
+            modifier = Modifier.padding(20.dp),
+            color = SlateMuted,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+private fun LazyListScope.calendarTaskItems(
+    tasks: List<TaskUiItem>,
+    categoryAppearances: Map<String, Pair<Color, String>>,
+    playingTaskId: String?,
+    syncingTaskIds: Set<String>,
+    onSpeak: (TaskUiItem) -> Unit,
+    onMarkDone: (String) -> Unit,
+    onUndo: (String) -> Unit,
+    onActionFx: (String, Boolean, Offset) -> Unit
+) {
+    items(
+        items = tasks,
+        key = { it.id }
+    ) { task ->
+        val visualKey = task.sourceCategoryId ?: task.category
+        val (categoryColor, _) = categoryAppearances[visualKey]
+            ?: stableTaskCategoryAppearance(visualKey)
+        val isDone = task.status == "DONE" || task.status == "VERIFIED"
+        val isExpired = task.status == "EXPIRED" || task.status == "REJECTED"
+
+        HomeTaskCard(
+            task = task,
+            isPlaying = playingTaskId == task.id,
+            categoryColor = categoryColor,
+            isDone = isDone,
+            isExpired = isExpired,
+            onSpeak = { onSpeak(task) },
+            onMarkDone = onMarkDone,
+            onUndo = onUndo,
+            actionsEnabled = task.id !in syncingTaskIds,
+            onActionFx = onActionFx,
+            minHeight = 80.dp,
+            modifier = Modifier.animateItem(
+                placementSpec = spring(
+                    stiffness = Spring.StiffnessMediumLow,
+                    dampingRatio = Spring.DampingRatioLowBouncy
+                )
+            )
         )
     }
 }

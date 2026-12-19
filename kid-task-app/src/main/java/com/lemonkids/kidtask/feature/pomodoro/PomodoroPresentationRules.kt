@@ -6,15 +6,14 @@ object PomodoroPresentationRules {
         val total = when (state.phase) {
             PomodoroPhase.FOCUS -> state.focusMinutes * PomodoroRules.MINUTE_MILLIS
             PomodoroPhase.BREAK -> state.breakMinutes * PomodoroRules.MINUTE_MILLIS
-            PomodoroPhase.READY_FOR_BREAK, PomodoroPhase.WAITING -> return 0f
-            PomodoroPhase.SETUP -> return 1f
+            PomodoroPhase.READY_FOR_BREAK, PomodoroPhase.WAITING, PomodoroPhase.SETUP -> return 1f
         }
         if (total <= 0L) return 0f
         return (state.remainingMillis.toDouble() / total).toFloat().coerceIn(0f, 1f)
     }
 
     fun band(state: PomodoroUiState): PomodoroBand = when {
-        state.phase == PomodoroPhase.READY_FOR_BREAK -> PomodoroBand.ALERT_RED
+        state.phase == PomodoroPhase.READY_FOR_BREAK -> PomodoroBand.OCEAN_BLUE
         state.phase != PomodoroPhase.FOCUS -> PomodoroBand.OCEAN_BLUE
         fraction(state) > 0.5f -> PomodoroBand.CALM_GREEN
         fraction(state) > 0.25f -> PomodoroBand.WARM_GOLD
@@ -22,7 +21,8 @@ object PomodoroPresentationRules {
     }
 
     fun remainingText(state: PomodoroUiState): String = when (state.phase) {
-        PomodoroPhase.READY_FOR_BREAK, PomodoroPhase.WAITING -> "00:00"
+        PomodoroPhase.READY_FOR_BREAK -> PomodoroRules.formatRemaining(state.breakMinutes * PomodoroRules.MINUTE_MILLIS)
+        PomodoroPhase.WAITING, PomodoroPhase.SETUP -> PomodoroRules.formatRemaining(state.focusMinutes * PomodoroRules.MINUTE_MILLIS)
         else -> PomodoroRules.formatRemaining(state.remainingMillis)
     }
 

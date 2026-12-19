@@ -30,13 +30,14 @@ class MainActivity : ComponentActivity() {
         requestNotificationPermission()
         setContent {
             KidTaskTheme {
-                PomodoroHost { pomodoroState, onOpenPomodoro ->
+                PomodoroHost { pomodoroState, pomodoroActions, onOpenPomodoro ->
                     if (SupabaseEnvironment.isLocal && showLocalServerSettings) {
                         LocalServerScreen(onContinue = { showLocalServerSettings = false })
                     } else {
                         KidTaskNavGraph(
                             onLocalServerSettingsClick = { showLocalServerSettings = true },
                             pomodoroState = pomodoroState,
+                            pomodoroActions = pomodoroActions,
                             onPomodoroClick = onOpenPomodoro
                         )
                     }

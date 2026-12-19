@@ -30,8 +30,6 @@ data class CalendarUiState(
     /** 只包含已经取得权威数据或本机待同步记录的日期；缺失表示未知，不能当作 0。 */
     val pomodoroCountsByDate: Map<String, Int> = emptyMap(),
     val isLoading: Boolean = false,
-    val confirmDialogTaskId: String? = null,
-    val undoDialogTaskId: String? = null,
     val syncingTaskIds: Set<String> = emptySet(),
     val actionError: String? = null
 ) {
@@ -61,8 +59,11 @@ fun dayDisplayStatus(date: LocalDate, today: LocalDate, summary: DayTaskSummary)
     }
 
 fun sortCalendarTasks(tasks: List<TaskUiItem>): List<TaskUiItem> =
-    tasks.sortedWith(compareBy<TaskUiItem> { it.dueTime.isNullOrBlank() }
-        .thenBy { it.dueTime ?: "" })
+    tasks.sortedWith(
+        compareBy<TaskUiItem> { it.status == "DONE" || it.status == "VERIFIED" }
+            .thenBy { it.dueTime.isNullOrBlank() }
+            .thenBy { it.dueTime ?: "" }
+    )
 
 fun selectedDateForMonth(target: YearMonth, today: LocalDate): LocalDate =
     if (YearMonth.from(today) == target) today else target.atDay(1)
@@ -144,19 +145,9 @@ class CalendarViewModel @Inject constructor(
 
     // ==================== 完成任务 ====================
 
-    fun markTaskDone(taskId: String) {
-        if (taskId in _uiState.value.syncingTaskIds) return
-        _uiState.value = _uiState.value.copy(confirmDialogTaskId = taskId)
-    }
+    fun markTaskDone(taskId: String) = performTaskAction(taskId, completing = true)
 
-    fun confirmTaskDone(taskId: String) = performTaskAction(taskId, completing = true)
-
-    fun markTaskUndo(taskId: String) {
-        if (taskId in _uiState.value.syncingTaskIds) return
-        _uiState.value = _uiState.value.copy(undoDialogTaskId = taskId)
-    }
-
-    fun confirmTaskUndo(taskId: String) = performTaskAction(taskId, completing = false)
+    fun markTaskUndo(taskId: String) = performTaskAction(taskId, completing = false)
 
     private fun performTaskAction(taskId: String, completing: Boolean) {
         val task = findTaskById(taskId) ?: return
@@ -164,8 +155,6 @@ class CalendarViewModel @Inject constructor(
         if (completing == (task.status == "DONE" || task.status == "VERIFIED")) return
         if (!taskActions.tryStart(taskId)) return
         _uiState.value = _uiState.value.copy(
-            confirmDialogTaskId = null,
-            undoDialogTaskId = null,
             actionError = null,
             syncingTaskIds = _uiState.value.syncingTaskIds + taskId
         )
@@ -186,10 +175,12 @@ class CalendarViewModel @Inject constructor(
                     if (operationUserId?.let { isCurrentTaskUser(it) } == true) {
                         _uiState.value = _uiState.value.copy(
                             tasksByDate = _uiState.value.tasksByDate.mapValues { (_, tasks) ->
-                                tasks.map { item ->
-                                    if (item.id == taskId) item.copy(status = if (completing) "VERIFIED" else "PENDING")
-                                    else item
-                                }
+                                sortCalendarTasks(
+                                    tasks.map { item ->
+                                        if (item.id == taskId) item.copy(status = if (completing) "VERIFIED" else "PENDING")
+                                        else item
+                                    }
+                                )
                             }
                         )
                         rewardRepository.requestPointsRefresh()
@@ -217,8 +208,6 @@ class CalendarViewModel @Inject constructor(
     private suspend fun isCurrentTaskUser(userId: String): Boolean =
         (authRepository.currentUserId ?: authRepository.observeCurrentUser().first()?.uid) == userId
 
-    fun dismissConfirmDialog() { _uiState.value = _uiState.value.copy(confirmDialogTaskId = null) }
-    fun dismissUndoDialog() { _uiState.value = _uiState.value.copy(undoDialogTaskId = null) }
     fun dismissActionError() { _uiState.value = _uiState.value.copy(actionError = null) }
 
     /** 在所有日期任务中查找指定 ID 的任务 */
