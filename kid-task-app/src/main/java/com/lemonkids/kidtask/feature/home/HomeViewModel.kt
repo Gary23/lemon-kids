@@ -12,8 +12,6 @@ import com.lemonkids.shared.repository.CategoryRepository
 import com.lemonkids.shared.repository.RewardRepository
 import com.lemonkids.shared.repository.TaskRepository
 import com.lemonkids.kidtask.ui.components.TaskUiItem
-import com.lemonkids.kidtask.reminder.TaskReminderScheduler
-import com.lemonkids.kidtask.widget.TaskWidgetProvider
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -38,10 +36,6 @@ data class HomeUiState(
     val todayTasks: List<TaskUiItem> = emptyList(),
     /** 家长端配置的任务分类，保持配置创建顺序及稳定的分类标识。 */
     val categories: List<Category> = emptyList(),
-    /** 昨天及以前的未完成任务（PENDING），日期降序 */
-    val overdueTasks: List<TaskUiItem> = emptyList(),
-    /** 明天及以后的任务，日期升序 */
-    val upcomingTasks: List<TaskUiItem> = emptyList(),
     val points: Int = 0,
     /** 首次真实积分流结果到达前，不能把默认 0 解释为账户余额。 */
     val isPointsLoaded: Boolean = false,
@@ -49,7 +43,6 @@ data class HomeUiState(
     val previousPoints: Int = 0,
     val earnedPoints: Int = 0,
     val showPointsAnimation: Boolean = false,
-    val streakDays: Int = 0,
     val allTasksDoneToday: Boolean = false,
     val showCelebration: Boolean = false,
     val isLoading: Boolean = false,
@@ -64,11 +57,7 @@ data class HomeUiState(
     val actionError: String? = null,
     val orderError: String? = null,
     /** null 表示尚未手动排序，继续使用默认分类顺序。 */
-    val pendingOrderIds: List<String>? = null,
-    /** 折叠面板展开状态 */
-    val todayExpanded: Boolean = true,
-    val overdueExpanded: Boolean = true,
-    val upcomingExpanded: Boolean = true
+    val pendingOrderIds: List<String>? = null
 )
 
 @HiltViewModel
@@ -125,7 +114,6 @@ class HomeViewModel @Inject constructor(
                 taskRepository.observeChildTasks(userId).collect { tasks ->
                     if (!isCurrentTaskUser(userId)) return@collect
                     latestTaskStatuses = tasks.associate { it.id to it.status }
-                    TaskReminderScheduler.schedule(appContext, tasks)
                     val today = LocalDate.now()
                     val todayStr = today.toString()
                     loadOrderFor(userId, todayStr)
@@ -138,25 +126,6 @@ class HomeViewModel @Inject constructor(
                         .filter { it.dueDate == todayStr }
                         .map { it.toUiItem() }
                         .sortedWith(taskSort)
-
-                    // 桌面任务卡片与首页使用同一份实时任务源，避免继续展示演示数据。
-                    TaskWidgetProvider.updateAll(appContext)
-
-                    val overdueTasks = displayedTasks
-                        .filter { t ->
-                            val d = try { LocalDate.parse(t.dueDate) } catch (_: Exception) { null }
-                            d != null && d < today && t.status == TaskStatus.PENDING
-                        }
-                        .map { it.toUiItem() }
-                        .sortedByDescending { it.dueDate }
-
-                    val upcomingTasks = displayedTasks
-                        .filter { t ->
-                            val d = try { LocalDate.parse(t.dueDate) } catch (_: Exception) { null }
-                            d != null && d > today
-                        }
-                        .map { it.toUiItem() }
-                        .sortedBy { it.dueDate }
 
                     initialTasksLoaded = true
                     val isInitialDataReady = initialCategoriesLoaded || initialLoadTimedOut
@@ -192,8 +161,6 @@ class HomeViewModel @Inject constructor(
                         isLoading = !isInitialDataReady,
                         isInitialDataReady = isInitialDataReady,
                         todayTasks = todayTasks,
-                        overdueTasks = overdueTasks,
-                        upcomingTasks = upcomingTasks,
                         allTasksDoneToday = allDone,
                         showCelebration = if (shouldCelebrate) true else _uiState.value.showCelebration
                     )
@@ -226,13 +193,6 @@ class HomeViewModel @Inject constructor(
                 kotlinx.coroutines.delay(8000)
                 if (!_uiState.value.isPointsLoaded) {
                     _uiState.value = _uiState.value.copy(isPointsLoadTimedOut = true)
-                }
-            }
-
-            launch {
-                rewardRepository.observePointRecords(userId).collect { records ->
-                    val streak = calculateStreakDays(records)
-                    _uiState.value = _uiState.value.copy(streakDays = streak)
                 }
             }
         }
@@ -281,11 +241,9 @@ class HomeViewModel @Inject constructor(
         startCategories(familyId)
     }
 
-    /** 在所有任务列表中查找指定 ID 的任务 */
+    /** 在今日任务列表中查找指定 ID 的任务 */
     private fun findTaskById(taskId: String): TaskUiItem? =
         _uiState.value.todayTasks.find { it.id == taskId }
-            ?: _uiState.value.overdueTasks.find { it.id == taskId }
-            ?: _uiState.value.upcomingTasks.find { it.id == taskId }
 
     fun markTaskDone(taskId: String) {
         if (taskId in _uiState.value.syncingTaskIds) return
@@ -395,10 +353,6 @@ class HomeViewModel @Inject constructor(
         }
     }
 
-    fun toggleTodayExpand() { _uiState.value = _uiState.value.copy(todayExpanded = !_uiState.value.todayExpanded) }
-    fun toggleOverdueExpand() { _uiState.value = _uiState.value.copy(overdueExpanded = !_uiState.value.overdueExpanded) }
-    fun toggleUpcomingExpand() { _uiState.value = _uiState.value.copy(upcomingExpanded = !_uiState.value.upcomingExpanded) }
-
     private fun loadOrderFor(childId: String, date: String) {
         if (orderChildId == childId && orderDate == date) return
         orderChildId = childId
@@ -466,26 +420,8 @@ class HomeViewModel @Inject constructor(
             if (task.id == taskId) task.copy(status = status.name) else task
         }
         _uiState.value = _uiState.value.copy(
-            todayTasks = _uiState.value.todayTasks.withUpdatedStatus(),
-            overdueTasks = _uiState.value.overdueTasks.withUpdatedStatus(),
-            upcomingTasks = _uiState.value.upcomingTasks.withUpdatedStatus()
+            todayTasks = _uiState.value.todayTasks.withUpdatedStatus()
         )
-    }
-
-    private fun calculateStreakDays(records: List<com.lemonkids.shared.model.PointRecord>): Int {
-        val dates = records
-            .filter { it.type == com.lemonkids.shared.model.PointRecordType.TASK_COMPLETE }
-            .mapNotNull { try { LocalDate.parse(it.timestamp.take(10)) } catch (_: Exception) { null } }
-            .distinct().sortedDescending()
-        if (dates.isEmpty()) return 0
-        var streak = 1
-        var cur = dates.first()
-        for (i in 1 until dates.size) {
-            val prev = dates[i]
-            if (prev == cur.minusDays(1)) { streak++; cur = prev }
-            else if (prev < cur.minusDays(1)) break
-        }
-        return streak
     }
 
     private fun Task.toUiItem() = TaskUiItem(

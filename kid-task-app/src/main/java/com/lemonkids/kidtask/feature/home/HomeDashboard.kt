@@ -316,7 +316,7 @@ private fun HomeDashboardPreviewContent() {
     )
     KidTaskTheme {
         HomeDashboard(
-            state = HomeUiState(todayTasks = previewTasks, points = 18, streakDays = 3, isInitialDataReady = true),
+            state = HomeUiState(todayTasks = previewTasks, points = 18, isInitialDataReady = true),
             playingTaskId = null,
             pomodoro = PomodoroUiState().let { it.copy(countsByDate = mapOf(it.todayDate to 3)) },
             onPomodoroClick = {},

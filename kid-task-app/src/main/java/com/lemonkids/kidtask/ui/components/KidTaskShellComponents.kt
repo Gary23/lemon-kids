@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -32,12 +32,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.style.TextOverflow
 import coil.compose.AsyncImage
-import com.lemonkids.kidtask.ui.theme.FreshMint
 import com.lemonkids.kidtask.ui.theme.Lemon
 import com.lemonkids.kidtask.ui.theme.LemonBorder
 import com.lemonkids.kidtask.ui.theme.LemonShadow
@@ -47,25 +49,30 @@ import com.lemonkids.kidtask.ui.theme.Strawberry
 import com.lemonkids.kidtask.ui.theme.StrawberrySoft
 
 @Composable
-fun ChildSummary(userName: String, hasUser: Boolean, points: Int?, pointsUnavailable: Boolean, streakDays: Int,
-                 avatarUrl: String?, levelNumber: Int?, modifier: Modifier = Modifier) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+fun ChildSummary(
+    userName: String,
+    hasUser: Boolean,
+    points: Int?,
+    pointsUnavailable: Boolean,
+    avatarUrl: String?,
+    onClick: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "打开账户与设置" }
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(52.dp)) {
-                Surface(shape = CircleShape, color = Lemon, modifier = Modifier.size(42.dp).align(Alignment.TopCenter),
-                    border = BorderStroke(1.dp, LemonBorder)) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text("👧", fontSize = 24.sp)
-                        if (!avatarUrl.isNullOrBlank()) AsyncImage(avatarUrl, "孩子头像",
-                            Modifier.size(42.dp).clip(CircleShape), contentScale = ContentScale.Crop)
-                    }
-                }
-                levelNumber?.let { level ->
-                    Surface(Modifier.align(Alignment.BottomCenter), shape = CircleShape, color = Color.White,
-                        border = BorderStroke(1.dp, LemonBorder), shadowElevation = 2.dp) {
-                        Text("Lv.$level", Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                            fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = LemonShadow, maxLines = 1)
-                    }
+            Surface(shape = CircleShape, color = Lemon, modifier = Modifier.size(42.dp),
+                border = BorderStroke(1.dp, LemonBorder)) {
+                Box(contentAlignment = Alignment.Center) {
+                    Text("👧", fontSize = 24.sp)
+                    if (!avatarUrl.isNullOrBlank()) AsyncImage(avatarUrl, "孩子头像",
+                        Modifier.size(42.dp).clip(CircleShape), contentScale = ContentScale.Crop)
                 }
             }
             Column(Modifier.weight(1f)) {
@@ -74,19 +81,17 @@ fun ChildSummary(userName: String, hasUser: Boolean, points: Int?, pointsUnavail
                 Text("今天也要加油呀", fontSize = 12.sp, color = SlateMuted,
                     maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
+            Icon(Icons.Filled.Settings, contentDescription = null, tint = SlateMuted, modifier = Modifier.size(18.dp))
         }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            SummaryBadge(Icons.Filled.LocalFireDepartment, "连续 $streakDays 天", Strawberry, StrawberrySoft, Modifier.fillMaxWidth())
-            val pointsBadge = pointsBadgePresentation(points, pointsUnavailable)
-            SummaryBadge(
-                Icons.Filled.Star,
-                pointsBadge.label,
-                if (pointsBadge.isNegative) Strawberry else LemonShadow,
-                if (pointsBadge.isNegative) StrawberrySoft else LemonBorder,
-                Modifier.fillMaxWidth(),
-                textColor = if (pointsBadge.isNegative) Strawberry else SlateInk
-            )
-        }
+        val pointsBadge = pointsBadgePresentation(points, pointsUnavailable)
+        SummaryBadge(
+            Icons.Filled.Star,
+            pointsBadge.label,
+            if (pointsBadge.isNegative) Strawberry else LemonShadow,
+            if (pointsBadge.isNegative) StrawberrySoft else LemonBorder,
+            Modifier.fillMaxWidth(),
+            textColor = if (pointsBadge.isNegative) Strawberry else SlateInk
+        )
     }
 }
 
@@ -95,11 +100,11 @@ internal data class PointsBadgePresentation(val label: String, val isNegative: B
 internal fun pointsBadgePresentation(points: Int?, pointsUnavailable: Boolean): PointsBadgePresentation =
     if (points == null) {
         PointsBadgePresentation(
-            label = if (pointsUnavailable) "积分暂不可用" else "积分读取中",
+            label = if (pointsUnavailable) "星星暂不可用" else "星星读取中",
             isNegative = false
         )
     } else {
-        PointsBadgePresentation(label = "$points 积分", isNegative = points < 0)
+        PointsBadgePresentation(label = "$points 颗星星", isNegative = points < 0)
     }
 
 

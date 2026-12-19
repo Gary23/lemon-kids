@@ -71,16 +71,6 @@ fun CalendarUiState.withSelectedDate(date: LocalDate): CalendarUiState = copy(
     year = date.year, month = date.monthValue, selectedDate = date.toString()
 )
 
-/** 无后端来源的看板视觉示例，所有使用处须标明“演示”。 */
-data class CalendarDemoUiState(
-    val checkInDays: String = "12天",
-    val stars: String = "38颗",
-    val perfectDays: String = "8天",
-    val completionRate: String = "86%",
-    val encouragement: String = "每完成一件小事，都是向前迈出的一步。继续加油！",
-    val footprints: List<String> = listOf("认真完成任务", "坚持阅读", "帮助家人")
-)
-
 @HiltViewModel
 class CalendarViewModel @Inject constructor(
     private val taskRepository: TaskRepository,

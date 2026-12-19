@@ -20,9 +20,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Checklist
-import androidx.compose.material.icons.filled.ChildCare
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.EventNote
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Button
@@ -30,13 +33,13 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,7 +52,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.hilt.navigation.compose.hiltViewModel
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -61,9 +63,7 @@ import com.lemonkids.kidtask.feature.home.HomeScreen
 import com.lemonkids.kidtask.feature.home.HomeViewModel
 import com.lemonkids.kidtask.feature.plan.PlanScreen
 import com.lemonkids.kidtask.feature.pomodoro.PomodoroUiState
-import com.lemonkids.kidtask.feature.profile.ProfileScreen
-import com.lemonkids.kidtask.feature.profile.ProfileViewModel
-import com.lemonkids.kidtask.feature.profile.GrowthRules
+import com.lemonkids.kidtask.ui.theme.Butter
 import com.lemonkids.kidtask.ui.theme.Pink
 import com.lemonkids.kidtask.ui.components.ChildSummary
 import com.lemonkids.kidtask.ui.theme.Canvas
@@ -84,10 +84,9 @@ sealed class KidTaskTab(
 ) {
     data object Home : KidTaskTab("home", "今日任务", Icons.Filled.Checklist)
     data object Calendar : KidTaskTab("calendar", "任务日历", Icons.Filled.CalendarMonth)
-    data object Profile : KidTaskTab("profile", "我的成长", Icons.Filled.ChildCare)
 }
 
-internal val kidTaskTabs = listOf(KidTaskTab.Home, KidTaskTab.Calendar, KidTaskTab.Profile)
+internal val kidTaskTabs = listOf(KidTaskTab.Home, KidTaskTab.Calendar)
 
 object KidTaskRoutes {
     const val BINDING_CODE = "task_binding_code"
@@ -251,17 +250,50 @@ fun KidTaskMainScreen(
     val authState by authViewModel.uiState.collectAsState()
     val homeViewModel: HomeViewModel = hiltViewModel()
     val homeState by homeViewModel.uiState.collectAsState()
-    val profileViewModel: ProfileViewModel = hiltViewModel()
-    val profileState by profileViewModel.uiState.collectAsStateWithLifecycle()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
-    val selectedTab = if (currentRoute == "plan") KidTaskTab.Profile.route else currentRoute
+    val selectedTab = if (currentRoute == "plan") null else currentRoute
+    var showAccountMenu by remember { mutableStateOf(false) }
+    var showSwitchDialog by remember { mutableStateOf(false) }
     val onSelect: (KidTaskTab) -> Unit = { tab ->
         navController.navigate(tab.route) {
             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
             launchSingleTop = true
-            restoreState = tab != KidTaskTab.Profile
+            restoreState = true
         }
+    }
+
+    if (showAccountMenu) {
+        AccountSettingsDialog(
+            onDismiss = { showAccountMenu = false },
+            onPlanClick = {
+                showAccountMenu = false
+                navController.navigate("plan") { launchSingleTop = true }
+            },
+            onLocalServerSettingsClick = {
+                showAccountMenu = false
+                onLocalServerSettingsClick()
+            },
+            onSwitchAccountClick = {
+                showAccountMenu = false
+                showSwitchDialog = true
+            }
+        )
+    }
+
+    if (showSwitchDialog) {
+        AlertDialog(
+            onDismissRequest = { showSwitchDialog = false },
+            title = { Text("切换账号") },
+            text = { Text("确定要切换账号吗？需要重新输入绑定码。") },
+            confirmButton = {
+                TextButton(onClick = { showSwitchDialog = false; authViewModel.signOut() }) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showSwitchDialog = false }) { Text("取消") }
+            },
+            shape = RoundedCornerShape(28.dp)
+        )
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -271,21 +303,80 @@ fun KidTaskMainScreen(
                 selectedRoute = selectedTab,
                 points = homeState.points.takeIf { homeState.isPointsLoaded },
                 pointsUnavailable = homeState.isPointsLoadTimedOut,
-                streakDays = homeState.streakDays,
                 userName = authState.currentUser?.name.orEmpty(),
                 hasUser = authState.currentUser != null,
                 avatarUrl = authState.currentUser?.avatarUrl,
-                levelNumber = profileState.growth
-                    ?.takeIf { it.childId == authState.currentUser?.uid }
-                    ?.let { GrowthRules.level(it.totalExp).number },
-                onSelect = onSelect
+                onSelect = onSelect,
+                onAccountClick = { showAccountMenu = true }
             )
             KidTaskContent(
-                navController, homeViewModel, profileViewModel, Modifier.weight(1f),
-                onLocalServerSettingsClick,
+                navController = navController,
+                homeViewModel = homeViewModel,
+                modifier = Modifier.weight(1f),
                 pomodoroState = pomodoroState,
                 onPomodoroClick = onPomodoroClick
             )
+        }
+    }
+}
+
+@Composable
+private fun AccountSettingsDialog(
+    onDismiss: () -> Unit,
+    onPlanClick: () -> Unit,
+    onLocalServerSettingsClick: () -> Unit,
+    onSwitchAccountClick: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("账户与设置", fontWeight = FontWeight.ExtraBold, color = SlateInk) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                AccountMenuRow(
+                    icon = Icons.Filled.EventNote,
+                    title = "未来计划",
+                    detail = "只读查看未来有日期的任务",
+                    onClick = onPlanClick
+                )
+                if (SupabaseEnvironment.isLocal) {
+                    LocalServerSettingsLink(onLocalServerSettingsClick)
+                }
+                AccountMenuRow(
+                    icon = Icons.AutoMirrored.Filled.Logout,
+                    title = "切换账号",
+                    detail = "退出当前孩子并重新输入绑定码",
+                    onClick = onSwitchAccountClick
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text("关闭") } },
+        shape = RoundedCornerShape(28.dp)
+    )
+}
+
+@Composable
+private fun AccountMenuRow(
+    icon: ImageVector,
+    title: String,
+    detail: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        shape = RoundedCornerShape(16.dp),
+        color = Butter
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = LemonShadow, modifier = Modifier.size(22.dp))
+            Column(Modifier.weight(1f)) {
+                Text(title, fontWeight = FontWeight.Bold, color = SlateInk, fontSize = 15.sp)
+                Text(detail, fontSize = 12.sp, color = SlateMuted)
+            }
+            Icon(Icons.Filled.ChevronRight, contentDescription = null, tint = SlateMuted, modifier = Modifier.size(19.dp))
         }
     }
 }
@@ -296,12 +387,11 @@ private fun KidTaskSidebar(
     selectedRoute: String?,
     points: Int?,
     pointsUnavailable: Boolean,
-    streakDays: Int,
     userName: String,
     hasUser: Boolean,
     avatarUrl: String?,
-    levelNumber: Int?,
-    onSelect: (KidTaskTab) -> Unit
+    onSelect: (KidTaskTab) -> Unit,
+    onAccountClick: () -> Unit
 ) {
     Surface(
         modifier = Modifier.width(184.dp).fillMaxHeight(),
@@ -348,34 +438,33 @@ private fun KidTaskSidebar(
             }
             Column {
                 HorizontalDivider(color = LemonBorder)
-                ChildSummary(userName, hasUser, points, pointsUnavailable, streakDays,
-                    avatarUrl, levelNumber, Modifier.padding(top = 16.dp))
+                ChildSummary(
+                    userName = userName,
+                    hasUser = hasUser,
+                    points = points,
+                    pointsUnavailable = pointsUnavailable,
+                    avatarUrl = avatarUrl,
+                    onClick = onAccountClick,
+                    modifier = Modifier.padding(top = 12.dp)
+                )
             }
         }
     }
 }
 
 @Composable
-private fun KidTaskContent(navController: NavHostController, homeViewModel: HomeViewModel,
-                           profileViewModel: ProfileViewModel, modifier: Modifier,
-                           onLocalServerSettingsClick: () -> Unit,
-                           pomodoroState: PomodoroUiState,
-                           onPomodoroClick: () -> Unit) {
+private fun KidTaskContent(
+    navController: NavHostController,
+    homeViewModel: HomeViewModel,
+    modifier: Modifier,
+    pomodoroState: PomodoroUiState,
+    onPomodoroClick: () -> Unit
+) {
     NavHost(navController = navController, startDestination = KidTaskTab.Home.route, modifier = modifier) {
         composable(KidTaskTab.Home.route) {
             HomeScreen(viewModel = homeViewModel, pomodoroState = pomodoroState, onPomodoroClick = onPomodoroClick)
         }
         composable(KidTaskTab.Calendar.route) { CalendarScreen() }
-        composable(KidTaskTab.Profile.route) {
-            val homeState by homeViewModel.uiState.collectAsState()
-            ProfileScreen(
-                realPoints = homeState.points.takeIf { homeState.isPointsLoaded },
-                pointsUnavailable = homeState.isPointsLoadTimedOut,
-                onPlanClick = { navController.navigate("plan") },
-                viewModel = profileViewModel,
-                onLocalServerSettingsClick = onLocalServerSettingsClick
-            )
-        }
         composable("plan") { PlanScreen(onBack = { navController.popBackStack() }) }
     }
 }

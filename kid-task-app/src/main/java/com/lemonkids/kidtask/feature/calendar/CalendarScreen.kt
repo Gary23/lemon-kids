@@ -22,13 +22,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
@@ -59,12 +55,10 @@ import com.lemonkids.kidtask.di.KidTtsEntryPoint
 import com.lemonkids.kidtask.ui.components.TaskConfirmDialog
 import com.lemonkids.kidtask.ui.components.TaskUiItem
 import com.lemonkids.kidtask.ui.components.UndoConfirmDialog
-import com.lemonkids.kidtask.ui.theme.Butter
 import com.lemonkids.kidtask.ui.theme.Canvas
 import com.lemonkids.kidtask.ui.theme.FreshMint
 import com.lemonkids.kidtask.ui.theme.FreshMintSoft
 import com.lemonkids.kidtask.ui.theme.Lemon
-import com.lemonkids.kidtask.ui.theme.SkyBlueSoft
 import com.lemonkids.kidtask.ui.theme.SlateInk
 import com.lemonkids.kidtask.ui.theme.SlateMuted
 import com.lemonkids.kidtask.ui.theme.Strawberry
@@ -111,24 +105,18 @@ fun CalendarScreen(viewModel: CalendarViewModel = hiltViewModel()) {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                             Column(Modifier.weight(7f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
                                 CalendarMonthPanel(uiState, today, viewModel::selectDate)
-                                DemoStatistics(CalendarDemoUiState())
-                                DemoFootprints(CalendarDemoUiState())
                             }
                             Column(Modifier.weight(5f), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                 SelectedDayHeader(uiState)
                                 CalendarTaskList(uiState.tasksByDate[uiState.selectedDate].orEmpty(), playingTaskId,
                                     ttsManager, viewModel::markTaskDone, viewModel::markTaskUndo)
-                                DemoEncouragement(CalendarDemoUiState())
                             }
                         }
                     } else {
                         CalendarMonthPanel(uiState, today, viewModel::selectDate)
-                        DemoStatistics(CalendarDemoUiState())
                         SelectedDayHeader(uiState)
                         CalendarTaskList(uiState.tasksByDate[uiState.selectedDate].orEmpty(), playingTaskId,
                             ttsManager, viewModel::markTaskDone, viewModel::markTaskUndo)
-                        DemoEncouragement(CalendarDemoUiState())
-                        DemoFootprints(CalendarDemoUiState())
                     }
                 }
             }
@@ -427,62 +415,5 @@ private fun CalendarTaskActionButton(done: Boolean, onClick: () -> Unit) {
             fontWeight = FontWeight.ExtraBold,
             maxLines = 1
         )
-    }
-}
-
-@Composable
-private fun DemoStatistics(demo: CalendarDemoUiState) {
-    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            DemoStat("累计打卡天数", demo.checkInDays, "●", StrawberrySoft, Strawberry, Modifier.weight(1f))
-            DemoStat("本月收获小星星", demo.stars, "★", Butter, Color(0xFFEAB308), Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-            DemoStat("全勤满分天数", demo.perfectDays, "✓", FreshMintSoft, FreshMint, Modifier.weight(1f))
-            DemoStat("打卡达成率", demo.completionRate, "◯", SkyBlueSoft, FreshMint, Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
-private fun DemoStat(title: String, value: String, symbol: String, iconBg: Color, accent: Color, modifier: Modifier) {
-    Surface(modifier, shape = RoundedCornerShape(20.dp), color = Color.White,
-        border = BorderStroke(1.dp, CalendarBorder), shadowElevation = 2.dp) {
-        Row(Modifier.padding(13.dp), verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(iconBg), contentAlignment = Alignment.Center) {
-                Text(symbol, color = accent, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            }
-            Column {
-                Text("$title · 演示", color = SlateMuted, fontSize = 10.sp, maxLines = 1)
-                Text(value, color = accent, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
-            }
-        }
-    }
-}
-
-@Composable
-private fun DemoEncouragement(demo: CalendarDemoUiState) {
-    Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = StrawberrySoft.copy(alpha = 0.65f),
-        border = BorderStroke(1.dp, Strawberry.copy(alpha = 0.2f))) {
-        Row(Modifier.padding(15.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(35.dp).clip(RoundedCornerShape(11.dp)).background(StrawberrySoft), contentAlignment = Alignment.Center) {
-                Icon(Icons.Filled.Favorite, contentDescription = null, tint = Strawberry, modifier = Modifier.size(19.dp))
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("今日鼓励寄语 · 演示", fontWeight = FontWeight.ExtraBold, color = SlateInk, fontSize = 13.sp)
-                Text(demo.encouragement, color = SlateMuted, fontSize = 12.sp)
-            }
-        }
-    }
-}
-
-@Composable
-private fun DemoFootprints(demo: CalendarDemoUiState) {
-    Surface(shape = RoundedCornerShape(20.dp), color = FreshMintSoft, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Text("成长足迹 · 演示", fontWeight = FontWeight.ExtraBold, color = SlateInk, fontSize = 13.sp)
-            Text(demo.footprints.joinToString("  ·  "), color = SlateMuted, fontSize = 11.sp)
-        }
     }
 }

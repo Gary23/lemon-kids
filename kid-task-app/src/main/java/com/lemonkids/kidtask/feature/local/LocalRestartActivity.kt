@@ -15,8 +15,6 @@ import android.widget.TextView
 import com.lemonkids.kidtask.MainActivity
 import com.lemonkids.shared.di.SupabaseEnvironment
 import com.lemonkids.shared.auth.ChildBindingStore
-import com.lemonkids.kidtask.reminder.TaskReminderScheduler
-import com.lemonkids.kidtask.widget.TaskWidgetProvider
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -127,10 +125,7 @@ class LocalRestartActivity : Activity() {
                             clearSession = { check(ChildBindingStore.clearLocalTaskSession(this@LocalRestartActivity)) },
                             clearBinding = { ChildBindingStore.clearTaskBinding(this@LocalRestartActivity) },
                             clearCaches = {
-                                TaskReminderScheduler.cancelLocalEnvironment(this@LocalRestartActivity)
-                                listOf("task_widget_cache", "home_pending_task_order").map { name ->
-                                    getSharedPreferences(name, MODE_PRIVATE).edit().clear().commit()
-                                }.all { it }
+                                getSharedPreferences("home_pending_task_order", MODE_PRIVATE).edit().clear().commit()
                             },
                             saveAddress = { SupabaseEnvironment.saveLocalUrl(targetUrl) }
                         )
@@ -139,7 +134,6 @@ class LocalRestartActivity : Activity() {
                         running = false
                         return@launch
                     }
-                    TaskWidgetProvider.showLocalUnbound(this@LocalRestartActivity)
                     startActivity(Intent(this@LocalRestartActivity, MainActivity::class.java).apply {
                         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
                     })
