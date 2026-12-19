@@ -1,5 +1,6 @@
 package com.lemonkids.parent.navigation
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -12,9 +13,12 @@ import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,6 +56,7 @@ import com.lemonkids.parent.feature.profile.TaskTemplateManageScreen
 import com.lemonkids.parent.feature.profile.ProfileScreen as ParentProfileScreen
 import com.lemonkids.parent.feature.tasks.TaskEditScreen
 import com.lemonkids.parent.feature.tasks.TasksScreen
+import com.lemonkids.parent.ui.theme.ParentColors
 import com.lemonkids.shared.ui.auth.AuthViewModel
 
 sealed class ParentTab(
@@ -127,29 +132,44 @@ private fun ParentMainScreen(onLocalServerSettingsClick: () -> Unit) {
     val tabs = listOf(ParentTab.Tasks, ParentTab.Alarm, ParentTab.Profile)
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            NavigationBar {
-                val navBackStackEntry by navController.currentBackStackEntryAsState()
-                val currentDestination = navBackStackEntry?.destination
+            Column {
+                HorizontalDivider(thickness = 1.dp, color = ParentColors.CardBorder)
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 0.dp
+                ) {
+                    val navBackStackEntry by navController.currentBackStackEntryAsState()
+                    val currentDestination = navBackStackEntry?.destination
+                    val itemColors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = ParentColors.StarText,
+                        selectedTextColor = ParentColors.StarText,
+                        indicatorColor = ParentColors.WarmSurface,
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
 
                     tabs.forEach { tab ->
                         NavigationBarItem(
                             icon = {
                                 Icon(tab.icon, contentDescription = tab.label)
                             },
-                            label = { Text(tab.label) },
+                            label = { Text(tab.label, fontWeight = FontWeight.SemiBold) },
                             selected = currentDestination?.hierarchy?.any { it.route == tab.route } == true,
-                        onClick = {
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.findStartDestination().id) {
-                                    saveState = true
+                            colors = itemColors,
+                            onClick = {
+                                navController.navigate(tab.route) {
+                                    popUpTo(navController.graph.findStartDestination().id) {
+                                        saveState = true
+                                    }
+                                    launchSingleTop = true
+                                    // "我的"tab 不恢复子页面状态，始终回到主页
+                                    restoreState = tab != ParentTab.Profile
                                 }
-                                launchSingleTop = true
-                                // "我的"tab 不恢复子页面状态，始终回到主页
-                                restoreState = tab != ParentTab.Profile
                             }
-                        }
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -237,15 +257,20 @@ private fun ParentMainScreen(onLocalServerSettingsClick: () -> Unit) {
 
 @Composable
 private fun ParentWelcomeScreen() {
-    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+        contentAlignment = Alignment.Center
+    ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(text = "\uD83C\uDF4B", fontSize = 48.sp)
             Spacer(Modifier.height(12.dp))
-            Text("柠檬小管家", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+            Text("柠檬小管家", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
             Spacer(Modifier.height(6.dp))
-            Text("正在加载...", fontSize = 14.sp, color = androidx.compose.ui.graphics.Color.Gray)
+            Text("正在加载...", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Spacer(Modifier.height(20.dp))
-            CircularProgressIndicator(Modifier.size(28.dp))
+            CircularProgressIndicator(Modifier.size(28.dp), color = MaterialTheme.colorScheme.primary)
         }
     }
 }

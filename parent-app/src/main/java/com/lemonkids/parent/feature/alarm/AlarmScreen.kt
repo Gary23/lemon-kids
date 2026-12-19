@@ -5,24 +5,37 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
@@ -32,7 +45,9 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -47,6 +62,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -57,6 +74,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.lemonkids.parent.ui.theme.ParentColors
 import com.lemonkids.shared.model.MonitorDevice
 import com.lemonkids.shared.model.ParentAlarmStatus
 import com.lemonkids.shared.model.RemoteAlarm
@@ -104,8 +122,12 @@ fun AlarmScreen(viewModel: AlarmViewModel = hiltViewModel()) {
     }
 
     LazyColumn(
-        modifier = Modifier.fillMaxSize().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .padding(horizontal = 16.dp),
+        contentPadding = PaddingValues(top = 14.dp, bottom = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
             Row(
@@ -113,9 +135,26 @@ fun AlarmScreen(viewModel: AlarmViewModel = hiltViewModel()) {
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("远程闹钟", style = MaterialTheme.typography.headlineMedium)
-                IconButton(onClick = viewModel::refresh) {
-                    Icon(Icons.Filled.Refresh, contentDescription = "刷新")
+                Text("远程闹钟与提醒", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = viewModel::refresh) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "刷新", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Button(
+                        onClick = { editingAlarm = null; showAlarmDialog = true },
+                        enabled = uiState.selectedChild != null && uiState.monitorDevices.isNotEmpty() && !uiState.isRefreshingMonitorDevices,
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ParentColors.WarmAmber,
+                            contentColor = Color.White
+                        ),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                        modifier = Modifier.height(34.dp)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(2.dp))
+                        Text("新闹钟", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }
@@ -221,63 +260,144 @@ private fun AlarmListSection(
     onToggle: (RemoteAlarm, Boolean) -> Unit,
     onDelete: (RemoteAlarm) -> Unit
 ) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // 设备在线横幅卡片
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            border = BorderStroke(1.dp, if (hasMonitorPad) ParentColors.InfoBorder else ParentColors.CardBorder),
+            color = Color.White,
+            modifier = Modifier.fillMaxWidth()
+        ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        Brush.horizontalGradient(
+                            colors = if (hasMonitorPad) listOf(ParentColors.InfoSurface, Color.White)
+                            else listOf(MaterialTheme.colorScheme.surfaceVariant, Color.White)
+                        )
+                    )
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("${childName} 的闹钟", fontWeight = FontWeight.Bold)
-                    Text("由柠檬闹钟管家在目标 Pad 上执行", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(
+                        text = if (hasMonitorPad) "${childName} 的监控 Pad · ${monitorDevices.size} 台已绑定" else "${childName} 尚未绑定监控 Pad",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (hasMonitorPad) ParentColors.InfoDark else MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = if (hasMonitorPad) "已部署闹钟即使 Pad 临时离线也会按时执行" else "请先在目标 Pad 完成监控端绑定",
+                        fontSize = 11.sp,
+                        color = if (hasMonitorPad) ParentColors.Info else MaterialTheme.colorScheme.error
+                    )
                 }
                 if (isSaving || isRefreshingMonitorDevices) {
-                    CircularProgressIndicator(modifier = Modifier.padding(end = 12.dp), strokeWidth = 2.dp)
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = ParentColors.WarmAmber)
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(999.dp),
+                        color = if (hasMonitorPad) ParentColors.SuccessSurface else ParentColors.PendingSurface
+                    ) {
+                        Text(
+                            text = if (hasMonitorPad) "已连接" else "未绑定",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (hasMonitorPad) ParentColors.OnSuccess else ParentColors.Pending,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
                 }
-                TextButton(onClick = onAdd, enabled = hasMonitorPad && !isRefreshingMonitorDevices) { Text("新建") }
             }
-            if (!hasMonitorPad && !isRefreshingMonitorDevices) {
-                Text("尚未发现已绑定的监控 Pad，请先在目标 Pad 完成监控端绑定。", fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+        }
+
+        error?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+
+        if (alarms.isEmpty() && hasMonitorPad) {
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, ParentColors.CardBorder),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text("还没有远程闹钟", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.height(6.dp))
+                    TextButton(onClick = onAdd) { Text("+ 创建第一个闹钟") }
+                }
             }
-            error?.let { Text(it, fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
-            if (alarms.isEmpty() && hasMonitorPad) {
-                Text("还没有远程闹钟", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            alarms.forEach { item ->
-                val alarm = item.alarm
-                val time = alarmTimeRangeLabel(alarm)
-                val targetLabel = monitorDevices.indexOfFirst { it.deviceId == alarm.targetDeviceId }
-                    .takeIf { it >= 0 }
-                    ?.let(::monitorDeviceLabel)
-                    ?: "原目标 Pad 已失效"
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        }
+
+        alarms.forEach { item ->
+            val alarm = item.alarm
+            val time = alarmTimeRangeLabel(alarm)
+            val targetLabel = monitorDevices.indexOfFirst { it.deviceId == alarm.targetDeviceId }
+                .takeIf { it >= 0 }
+                ?.let(::monitorDeviceLabel)
+                ?: "原目标 Pad 已失效"
+
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(enabled = !isSaving) { onEdit(alarm) },
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, ParentColors.CardBorder),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(alarm.title, fontWeight = FontWeight.Medium)
                         Text(
-                            "$time · ${if (alarm.enabled) deliveryLabel(item) else "已关闭（重新打开后下发）"}",
-                            fontSize = 12.sp,
+                            text = time,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (alarm.enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = alarm.title,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = "${if (alarm.enabled) deliveryLabel(item) else "已关闭"} · $targetLabel",
+                            fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
-                            targetLabel,
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            "${musicDisplayName(alarm.backgroundMusicId, musicCatalog)} · ${if (alarm.voiceEnabled) "语音播报" else "仅背景音乐"}",
-                            fontSize = 12.sp,
+                            text = "${musicDisplayName(alarm.backgroundMusicId, musicCatalog)} · ${if (alarm.voiceEnabled) "语音播报" else "仅背景音乐"}",
+                            fontSize = 11.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    TextButton(onClick = { onEdit(alarm) }, enabled = !isSaving) { Text("编辑") }
                     Switch(
                         checked = alarm.enabled,
                         enabled = !isSaving,
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = ParentColors.Success
+                        ),
                         onCheckedChange = { onToggle(alarm, it) }
                     )
                     IconButton(onClick = { onDelete(alarm) }, enabled = !isSaving) {
-                        Icon(Icons.Filled.Delete, contentDescription = "删除${alarm.title}")
+                        Icon(
+                            Icons.Filled.Delete,
+                            contentDescription = "删除${alarm.title}",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 }
             }
