@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.Alarm
-import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -40,8 +39,6 @@ import com.lemonkids.parent.feature.auth.ParentCreateFamilyScreen
 import com.lemonkids.parent.feature.auth.ParentLoginScreen
 import com.lemonkids.parent.feature.auth.ParentRegisterScreen
 import com.lemonkids.parent.feature.alarm.AlarmScreen
-import com.lemonkids.parent.feature.monitor.MonitorScreen
-import com.lemonkids.parent.feature.profile.BadgeProgressScreen
 import com.lemonkids.parent.feature.profile.CategoryManageScreen
 import com.lemonkids.parent.feature.profile.DeviceStatusLogScreen
 import com.lemonkids.parent.feature.profile.ReadingDiagnosticScreen
@@ -64,7 +61,6 @@ sealed class ParentTab(
 ) {
     data object Tasks : ParentTab("tasks", "任务", Icons.Filled.DateRange)
     data object Alarm : ParentTab("alarm", "闹钟", Icons.Filled.Alarm)
-    data object Monitor : ParentTab("monitor", "监控", Icons.Filled.Insights)
     data object Profile : ParentTab("profile", "我的", Icons.Filled.Person)
 }
 
@@ -128,7 +124,7 @@ fun ParentNavGraph(
 @Composable
 private fun ParentMainScreen(onLocalServerSettingsClick: () -> Unit) {
     val navController = rememberNavController()
-    val tabs = listOf(ParentTab.Tasks, ParentTab.Alarm, ParentTab.Monitor, ParentTab.Profile)
+    val tabs = listOf(ParentTab.Tasks, ParentTab.Alarm, ParentTab.Profile)
 
     Scaffold(
         bottomBar = {
@@ -182,7 +178,6 @@ private fun ParentMainScreen(onLocalServerSettingsClick: () -> Unit) {
                     hiltViewModel(navController.getBackStackEntry(ParentTab.Tasks.route))
                 TaskEditScreen(taskId = taskId, onBack = { navController.popBackStack() }, viewModel = tasksViewModel)
             }
-            composable(ParentTab.Monitor.route) { MonitorScreen() }
             composable(ParentTab.Alarm.route) { AlarmScreen() }
             composable(ParentTab.Profile.route) {
                 ParentProfileScreen(onLocalServerSettingsClick = onLocalServerSettingsClick, onFamilyManageClick = {
@@ -195,8 +190,6 @@ private fun ParentMainScreen(onLocalServerSettingsClick: () -> Unit) {
                     navController.navigate("reward_manage")
                 }, onStarManageClick = {
                     navController.navigate("star_manage")
-                }, onBadgeProgressClick = {
-                    navController.navigate("badge_progress")
                 }, onParameterSettingsClick = {
                     navController.navigate("parameter_settings")
                 }, onRecycleBinClick = {
@@ -221,9 +214,6 @@ private fun ParentMainScreen(onLocalServerSettingsClick: () -> Unit) {
             }
             composable("task_template_manage") {
                 TaskTemplateManageScreen(onBack = { navController.popBackStack() })
-            }
-            composable("badge_progress") {
-                BadgeProgressScreen(onBack = { navController.popBackStack() })
             }
             composable("parameter_settings") {
                 ParameterSettingsScreen(onBack = { navController.popBackStack() })

@@ -9,7 +9,6 @@ import com.lemonkids.shared.model.CategoryTaskTemplate
 import com.lemonkids.shared.model.Task
 import com.lemonkids.shared.model.TaskRecurrenceType
 import com.lemonkids.shared.model.TaskTemplate
-import com.lemonkids.shared.model.GrowthDomain
 import com.lemonkids.shared.repository.AuthRepository
 import com.lemonkids.shared.repository.CategoryRepository
 import com.lemonkids.shared.repository.ChildUserInfo
@@ -537,17 +536,6 @@ class TasksViewModel @Inject constructor(
                         } else e.message ?: "更新失败"
                     )
                 }
-            )
-        }
-    }
-
-    fun correctGrowthDomain(taskId: String, growthDomain: String, onDone: () -> Unit) {
-        viewModelScope.launch {
-            if (!GrowthDomain.isValid(growthDomain)) return@launch
-            _uiState.value = _uiState.value.copy(isLoading = true, errorMessage = null)
-            taskRepository.correctGrowthDomain(taskId, growthDomain).fold(
-                onSuccess = { loadTaskForEdit(taskId); onDone() },
-                onFailure = { error -> _uiState.value = _uiState.value.copy(isLoading = false, errorMessage = error.message ?: "更正失败") }
             )
         }
     }
