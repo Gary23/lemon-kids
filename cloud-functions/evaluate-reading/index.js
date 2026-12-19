@@ -40,7 +40,8 @@ const {
 } = require('./audio-llm-client');
 const {
   resolveLiteracyTtsConfig,
-  synthesizeLiteracySpeech
+  synthesizeLiteracySpeech,
+  synthesizeTaskSpeech
 } = require('./tts-client');
 
 const SUPABASE_URL = requiredEnv('SUPABASE_URL').replace(/\/$/, '');
@@ -948,6 +949,27 @@ async function synthesizeLiteracyAudio(childId, body) {
   });
 }
 
+async function synthesizeTaskAudio(
+  childId,
+  body,
+  supabaseRequest = supabase,
+  synthesizeTaskSpeechImpl = synthesizeTaskSpeech
+) {
+  const taskId = requireUuid(body?.taskId, 'taskId');
+  const tasks = await supabaseRequest(
+    `tasks?id=eq.${encodeURIComponent(taskId)}&child_id=eq.${encodeURIComponent(childId)}&deleted_at=is.null&select=id,title,description`
+  );
+  const task = Array.isArray(tasks) ? tasks[0] : null;
+  if (!task) {
+    throw new HttpError(404, '未找到该任务');
+  }
+  return synthesizeTaskSpeechImpl({
+    title: task.title,
+    description: task.description,
+    config: resolveLiteracyTtsConfig(process.env)
+  });
+}
+
 function examplesFromJson(value) {
   if (!Array.isArray(value)) return [];
   return value
@@ -1781,6 +1803,9 @@ async function handler(event) {
   if (body.action === 'synthesize_literacy_audio') {
     return response(200, await synthesizeLiteracyAudio(childId, body));
   }
+  if (body.action === 'synthesize_task_audio') {
+    return response(200, await synthesizeTaskAudio(childId, body));
+  }
   if (body.action === 'prepare_evaluation') {
     return response(200, { evaluation: await prepareEvaluation(childId, body) });
   }
@@ -1916,6 +1941,7 @@ exports._private = {
   archiveRecognizedCharacter,
   topRecognizedCharacter,
   synthesizeLiteracyAudio,
+  synthesizeTaskAudio,
   phonemesForText,
   normalizePhonemeTokens,
   wordListForPhonemeTokens,

@@ -35,6 +35,7 @@ interface AuthRepository {
     val currentUserId: String?
     val isLoggedIn: Boolean
     val hasAuthSession: Boolean
+    fun currentAccessToken(): String? = null
     suspend fun restoreSession(): Result<User?>
     suspend fun signUp(email: String, password: String, user: User): Result<User>
     suspend fun signIn(email: String, password: String): Result<User>

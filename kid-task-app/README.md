@@ -14,7 +14,7 @@
 | 日历 | `feature/calendar/CalendarScreen.kt`、`CalendarViewModel.kt` |
 | 番茄钟 | `feature/pomodoro/PomodoroSidePanel.kt`、`PomodoroHost.kt`、`PomodoroManager.kt`、`PomodoroTimerService.kt` |
 | 未来计划 | `feature/plan/PlanScreen.kt` |
-| 语音朗读 | `util/KidTtsManager.kt`、`di/KidTtsEntryPoint.kt` |
+| 语音朗读 | `util/KidTtsManager.kt`、`util/TaskTtsTextFormatter.kt`、`util/TaskTtsAudioCache.kt`、`util/TaskTtsRemoteDataSource.kt`、`util/TaskAudioPlayer.kt`、`di/KidTtsEntryPoint.kt` |
 
 ## 路由与约束
 
@@ -29,7 +29,7 @@
 - 首次启动仍需申请 `POST_NOTIFICATIONS` 权限，仅用于番茄钟前台服务通知与到点提醒；应用不再调度任务截止时间本地通知，也不再声明 `RECORD_AUDIO` 权限。
 - `MainActivity` 固定主横屏方向；公共壳层采用单行极简顶栏（品牌标识、`今日任务`/`任务日历` 分段切换、流光进度条与 `已完成/总数`、总积分胶囊及右侧圆形头像下拉菜单），不再使用左侧边栏与底部导航。总积分胶囊显示真实星星余额（支持加载中/暂不可用及负分草莓红警示）；头像菜单提供“未来计划”、“切换账号”（二次确认后退出登录并回到绑定码页）以及仅在本地调试包可见的“本地服务器设置”。
 - 首页主区采用 `2 列 × 5 行` 统一任务网格（待办在前、已完成在后，10 项以内一屏完整展示，超过 10 项自动降级滚动），已移除顶部大进度卡片与长按拖动排序。待办及已错过任务卡左侧带分类色条、首行显示分类胶囊/标题/朗读脉冲按钮、第二行左侧支持最多 2 行自然换行的每日备注描述、右下角为融合积分的 `打卡 +N` 胶囊按钮；已完成卡移除绿色对号图标，标题带删除线、第二行显示 `已完成 · 获得 +N 积分`、右下角为独立圆角 `撤销` 按钮。点击打卡/撤销直接触发请求与动画（无二次确认弹窗），全部完成时展示庆祝横幅与顶部礼花。首页仅展示当日任务，首次会等待任务和分类均给出结果（分类读取失败也视为已给出结果）后再展示；分类颜色按当天可见分类集合分配，最多十类同屏不撞色。
-- 任务朗读由 `KidTtsManager` 管理，通过 `speakingTaskId: StateFlow<String?>` 与递增唯一 `utteranceId` 跨页安全同步播放状态（点击即刻进入实心草莓粉圆底 + 双层外扩声波光环动画，再次点击可停止，并具备按文本长度计算的兜底超时复位）。
+- 任务朗读由 `KidTtsManager` 管理，优先通过 `evaluate-reading` 云函数 `synthesize_task_audio` 调用百炼 `qwen-audio-3.1-tts-flash`（专属复刻音色 `judy`、`rate=0.9`）合成 MP3，将任务 `title` 与 `description` 用句号拼接并做 200 字符上限截断后由 Media3 `ExoPlayer`（`TaskAudioPlayer`）播放；命中 `cacheDir/task-tts-mp3` 下 20 MB 内容哈希 LRU 缓存可离线秒播，同时对相同 `cacheKey` 做在途请求去重。`HomeViewModel` 在今日任务就绪后会以并发度 `2` 静默预取今日全部任务（待办优先）；离线、超时、云端报错（含本地调试包无线上会话）或播放异常时自动回退 Android 系统 `TextToSpeech` 兜底。通过 `speakingTaskId: StateFlow<String?>`、递增 `utteranceId` 与 `playToken` 跨页安全同步播放状态并防串音（点击即刻进入实心草莓粉圆底 + 双层外扩声波光环动画，再次点击可停止，并具备兜底超时复位）。
 - 首页右侧常驻精简番茄钟面板（无收起按钮），包含标题与齿轮设置按钮、动态表盘（柔和液态波浪、旋转虚线轨、双层呼吸光环、渐变进度环与脉冲发光进度珠、翻滚数字）、`开始专注/开始休息/暂停/继续`、`重置` 与今日番茄计数。
 - 点击番茄钟右上角齿轮弹出轻量时长设置弹窗：专注时长可选 `5/10/15/20/25/30` 分钟，休息时长可选 `3/5/10/15` 分钟，默认 25+5，并支持手动切换当前阶段（专注/休息）。专注和休息均可暂停/继续，暂停冻结剩余时间。完整专注结束只计 1 个番茄并触发庆祝动效与到点提醒，自动切换到休息准备态（展示设定的休息时长），需手动点击“开始休息”才开始休息倒计时；休息结束后切回专注准备态等待下一轮。
 - 专注和休息到点都会响铃+震动，提醒最长 60 秒；开始休息、开始专注、重置或停止响铃会清除旧提醒。

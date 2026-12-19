@@ -17,8 +17,11 @@ const LITERACY_TTS_FORMAT = 'mp3';
 const LITERACY_TTS_RATE_BY_TYPE = Object.freeze({
   character: 0.9,
   word: 0.85,
-  sentence: 0.9
+  sentence: 0.9,
+  task: 0.9
 });
+const TASK_TTS_MAX_LENGTH = 200;
+const TRAILING_PUNCTUATION_RE = /[。！？!?.；;，,：:]$/;
 
 function normalizeTtsBaseHost(rawUrl) {
   const trimmed = String(rawUrl || DEFAULT_LITERACY_TTS_BASE_URL).trim();
@@ -155,16 +158,56 @@ async function synthesizeLiteracySpeech({
   };
 }
 
+function buildTaskSpokenText(title, description) {
+  const normalizedTitle = String(title || '').trim();
+  const normalizedDescription = String(description || '').trim();
+  let combined = '';
+  if (normalizedTitle && normalizedDescription) {
+    const separator = TRAILING_PUNCTUATION_RE.test(normalizedTitle) ? '' : '。';
+    combined = `${normalizedTitle}${separator}${normalizedDescription}`;
+  } else {
+    combined = normalizedTitle || normalizedDescription;
+  }
+  return combined.slice(0, TASK_TTS_MAX_LENGTH);
+}
+
+async function synthesizeTaskSpeech({
+  title,
+  description,
+  config = resolveLiteracyTtsConfig(),
+  fetchImpl = fetch,
+  synthTimeoutMs = 6_000,
+  downloadTimeoutMs = 5_000
+}) {
+  const text = buildTaskSpokenText(title, description);
+  if (!text) {
+    const error = new Error('任务语音文本不能为空');
+    error.statusCode = 400;
+    throw error;
+  }
+  return synthesizeLiteracySpeech({
+    text,
+    targetType: 'task',
+    config,
+    fetchImpl,
+    synthTimeoutMs,
+    downloadTimeoutMs
+  });
+}
+
 module.exports = {
   DEFAULT_LITERACY_TTS_BASE_URL,
   DEFAULT_LITERACY_TTS_MODEL,
   DEFAULT_LITERACY_TTS_VOICE_ID,
   LITERACY_TTS_RATE_BY_TYPE,
   LITERACY_TTS_VERSION,
+  TASK_TTS_MAX_LENGTH,
   buildLiteracyTtsCacheKey,
+  buildTaskSpokenText,
   isMp3Buffer,
   normalizeTtsBaseHost,
   rateForTargetType,
   resolveLiteracyTtsConfig,
-  synthesizeLiteracySpeech
+  synthesizeLiteracySpeech,
+  synthesizeTaskSpeech
 };

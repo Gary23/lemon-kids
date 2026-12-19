@@ -225,6 +225,8 @@ class SupabaseAuthRepository @Inject constructor(
         }
     }
 
+    override fun currentAccessToken(): String? = auth.currentSessionOrNull()?.accessToken
+
     private suspend fun rpcPost(function: String, params: Map<String, Any?>, authenticated: Boolean): String {
         val url = "${com.lemonkids.shared.di.SupabaseEnvironment.url}/rest/v1/rpc/$function"
         val apiKey = com.lemonkids.shared.di.SupabaseEnvironment.anonKey

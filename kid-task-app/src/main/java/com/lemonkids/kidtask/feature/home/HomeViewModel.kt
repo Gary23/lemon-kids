@@ -12,6 +12,8 @@ import com.lemonkids.shared.repository.CategoryRepository
 import com.lemonkids.shared.repository.RewardRepository
 import com.lemonkids.shared.repository.TaskRepository
 import com.lemonkids.kidtask.ui.components.TaskUiItem
+import com.lemonkids.kidtask.util.KidTtsManager
+import com.lemonkids.kidtask.util.TaskTtsTextFormatter
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -66,6 +68,7 @@ class HomeViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val categoryRepository: CategoryRepository,
     private val rewardRepository: RewardRepository,
+    private val ttsManager: KidTtsManager,
     @ApplicationContext private val appContext: Context
 ) : ViewModel() {
 
@@ -90,6 +93,7 @@ class HomeViewModel @Inject constructor(
     private var orderWriteRevision = 0L
     private var orderChildId: String? = null
     private var orderDate: String? = null
+    private var lastPrefetchedTodaySignature: List<String> = emptyList()
 
     init {
         loadData()
@@ -122,8 +126,8 @@ class HomeViewModel @Inject constructor(
                         optimisticTaskStatuses[task.id]?.let { task.copy(status = it) } ?: task
                     }
 
-                    val todayTasks = displayedTasks
-                        .filter { it.dueDate == todayStr }
+                    val todayDomainTasks = displayedTasks.filter { it.dueDate == todayStr }
+                    val todayTasks = todayDomainTasks
                         .map { it.toUiItem() }
                         .sortedWith(taskSort)
 
@@ -164,6 +168,13 @@ class HomeViewModel @Inject constructor(
                         allTasksDoneToday = allDone,
                         showCelebration = if (shouldCelebrate) true else _uiState.value.showCelebration
                     )
+                    val todaySignature = todayDomainTasks.map {
+                        "${it.id}|${TaskTtsTextFormatter.buildSpokenText(it.title, it.description)}"
+                    }
+                    if (todaySignature != lastPrefetchedTodaySignature) {
+                        lastPrefetchedTodaySignature = todaySignature
+                        ttsManager.prefetch(todayDomainTasks)
+                    }
                 }
             }
 
