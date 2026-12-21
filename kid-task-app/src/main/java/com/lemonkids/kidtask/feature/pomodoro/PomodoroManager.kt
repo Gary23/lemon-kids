@@ -5,6 +5,7 @@ import android.content.Intent
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.lemonkids.shared.repository.PomodoroRepository
+import com.lemonkids.shared.repository.PomodoroSettingsRepository
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import java.io.File
 import java.time.Instant
 import java.time.LocalDate
 import javax.inject.Inject
@@ -43,7 +45,9 @@ data class PomodoroUiState(
     val syncError: String? = null,
     val countReadError: String? = null,
     val completionUploadError: String? = null,
-    val storageError: String? = null
+    val storageError: String? = null,
+    val alertMusicName: String? = null,
+    val alertMusicCacheReady: Boolean = false
 ) {
     val isRunning: Boolean get() = phase == PomodoroPhase.FOCUS || phase == PomodoroPhase.BREAK
     val todayCount: Int? get() = countsByDate[todayDate]
@@ -64,7 +68,9 @@ class PomodoroManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val repository: PomodoroRepository,
     private val localStore: PomodoroLocalStore,
-    private val alertPlayer: PomodoroAlertPlayer
+    private val alertPlayer: PomodoroAlertPlayer,
+    private val pomodoroSettingsRepository: PomodoroSettingsRepository,
+    private val musicCache: PomodoroMusicCache
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val _state = MutableStateFlow(PomodoroUiState())
@@ -75,6 +81,8 @@ class PomodoroManager @Inject constructor(
     private var data = PomodoroStoredData()
     private var ticker: Job? = null
     private var syncJob: Job? = null
+    private var musicSyncJob: Job? = null
+    private var cachedMusicFile: File? = null
     private var alertTimeoutJob: Job? = null
     private var pendingRefresh: Pair<LocalDate, LocalDate>? = null
 
@@ -89,14 +97,20 @@ class PomodoroManager @Inject constructor(
         pendingRefresh = null
         cancelAlertTimeout()
         alertPlayer.stop()
+        alertPlayer.setCustomAudioFile(null)
+        cachedMusicFile = null
         ticker?.cancel()
         ticker = null
         syncJob?.cancel()
         syncJob = null
+        musicSyncJob?.cancel()
+        musicSyncJob = null
         val stored = localStore.read(childId)
         // 进行中的计时不跨进程恢复：重新打开 App 等于退出上一轮番茄钟。
         // 只保留设置、已完成记录和数量缓存；旧版本遗留的会话快照一并丢弃。
         data = stored.copy(session = null)
+        cachedMusicFile = data.alertMusicPref?.cachedFileName?.let { musicCache.cachedFile(it) }
+        alertPlayer.setCustomAudioFile(cachedMusicFile)
         persist()
         val now = System.currentTimeMillis()
         publish(now)
@@ -105,6 +119,7 @@ class PomodoroManager @Inject constructor(
             LocalDate.now(PomodoroRules.SHANGHAI).minusDays(31),
             LocalDate.now(PomodoroRules.SHANGHAI).plusDays(31)
         )
+        refreshAlertMusic()
     }
 
     fun setDurations(focusMinutes: Int, breakMinutes: Int) {
@@ -244,10 +259,14 @@ class PomodoroManager @Inject constructor(
         bindingGeneration++
         cancelAlertTimeout()
         alertPlayer.stop()
+        alertPlayer.setCustomAudioFile(null)
+        cachedMusicFile = null
         ticker?.cancel()
         ticker = null
         syncJob?.cancel()
         syncJob = null
+        musicSyncJob?.cancel()
+        musicSyncJob = null
         pendingRefresh = null
         data = data.copy(session = null)
         _state.update { it.copy(isRefreshingCounts = false) }
@@ -343,6 +362,75 @@ class PomodoroManager @Inject constructor(
         }
     }
 
+    fun refreshAlertMusic() {
+        val child = childId ?: return
+        val generation = bindingGeneration
+        musicSyncJob?.cancel()
+        musicSyncJob = scope.launch {
+            val result = pomodoroSettingsRepository.getSettings(child)
+            coroutineContext.ensureActive()
+            if (generation != bindingGeneration || childId != child) return@launch
+            val settings = result.getOrNull() ?: return@launch
+
+            if (settings.isSystemDefault) {
+                cachedMusicFile = null
+                alertPlayer.setCustomAudioFile(null)
+                data = data.copy(alertMusicPref = null)
+                persist()
+                publish(System.currentTimeMillis())
+                musicCache.cleanUnreferenced(emptySet())
+                return@launch
+            }
+
+            val asset = settings.musicAsset ?: return@launch
+            val previousPref = data.alertMusicPref
+            val sameMusic = previousPref?.musicId == asset.id
+            val existingFile = if (sameMusic) {
+                previousPref?.cachedFileName?.let { musicCache.cachedFile(it) }
+            } else {
+                null
+            }
+
+            if (!sameMusic || existingFile == null) {
+                cachedMusicFile = null
+                alertPlayer.setCustomAudioFile(null)
+            } else {
+                cachedMusicFile = existingFile
+                alertPlayer.setCustomAudioFile(existingFile)
+            }
+            data = data.copy(
+                alertMusicPref = PomodoroAlertMusicPref(
+                    musicId = asset.id,
+                    musicName = asset.name,
+                    cachedFileName = existingFile?.name
+                )
+            )
+            persist()
+            publish(System.currentTimeMillis())
+
+            val cacheResult = musicCache.ensureCached(asset)
+            coroutineContext.ensureActive()
+            if (generation != bindingGeneration || childId != child) return@launch
+
+            cacheResult.onSuccess { file ->
+                cachedMusicFile = file
+                alertPlayer.setCustomAudioFile(file)
+                data = data.copy(
+                    alertMusicPref = PomodoroAlertMusicPref(
+                        musicId = asset.id,
+                        musicName = asset.name,
+                        cachedFileName = file.name
+                    )
+                )
+                persist()
+                publish(System.currentTimeMillis())
+                musicCache.cleanUnreferenced(setOf(file.name))
+            }.onFailure { error ->
+                Log.w(TAG, "番茄提醒音乐缓存失败，将使用系统默认铃声兜底 (${error.javaClass.simpleName})")
+            }
+        }
+    }
+
     private fun tick() {
         val now = System.currentTimeMillis()
         val today = PomodoroRules.completionDate(now)
@@ -426,7 +514,9 @@ class PomodoroManager @Inject constructor(
             countsFetched = data.countsFetchedAtMillis > 0L || data.completions.isNotEmpty(),
             pendingCount = data.completions.count { !it.synced },
             syncError = _state.value.syncError,
-            storageError = _state.value.storageError
+            storageError = _state.value.storageError,
+            alertMusicName = data.alertMusicPref?.musicName,
+            alertMusicCacheReady = cachedMusicFile != null
         )
     }
 

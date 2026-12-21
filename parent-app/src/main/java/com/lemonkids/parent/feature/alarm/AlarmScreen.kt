@@ -1,7 +1,5 @@
 package com.lemonkids.parent.feature.alarm
 
-import android.content.Context
-import android.media.MediaMetadataRetriever
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -80,8 +78,6 @@ import com.lemonkids.shared.model.ParentAlarmStatus
 import com.lemonkids.shared.model.RemoteAlarm
 import com.lemonkids.shared.model.AlarmBackgroundMusic
 import com.lemonkids.shared.model.AlarmVoiceText
-import com.lemonkids.shared.model.FamilyAlarmMusicUpload
-import java.io.ByteArrayOutputStream
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -682,37 +678,6 @@ private fun RemoteAlarmEditDialog(
             dismissButton = { TextButton(onClick = { showTimePicker = false }) { Text("取消") } }
         )
     }
-}
-
-/** 文件选择页可能给出未知长度的流，因此读取时硬性截断，避免超大文件占满家长端内存。 */
-private fun readFamilyAlarmMusic(context: Context, uri: Uri): FamilyAlarmMusicUpload {
-    val mimeType = context.contentResolver.getType(uri)?.lowercase()
-        ?: throw IllegalArgumentException("无法识别音频格式")
-    require(mimeType in setOf("audio/mpeg", "audio/ogg")) { "仅支持 MP3 或 OGG 音频" }
-    val bytes = context.contentResolver.openInputStream(uri)?.use { input ->
-        ByteArrayOutputStream().use { output ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-            while (true) {
-                val count = input.read(buffer)
-                if (count < 0) break
-                output.write(buffer, 0, count)
-                require(output.size() <= 5 * 1024 * 1024) { "音频文件不能超过 5 MB" }
-            }
-            output.toByteArray()
-        }
-    } ?: throw IllegalArgumentException("无法读取音频文件")
-    val duration = MediaMetadataRetriever().run {
-        try {
-            setDataSource(context, uri)
-            extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
-                ?: throw IllegalArgumentException("无法读取音频时长")
-        } finally {
-            release()
-        }
-    }
-    require(duration in 30_000..90_000) { "音频时长需为 30 至 90 秒" }
-    val rawName = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.')?.trim().orEmpty()
-    return FamilyAlarmMusicUpload(rawName.ifBlank { "我的背景音乐" }.take(80), mimeType, bytes, duration)
 }
 
 private fun musicDisplayName(id: String, catalog: List<com.lemonkids.shared.model.AlarmBackgroundMusicAsset>): String =

@@ -1,5 +1,6 @@
 package com.lemonkids.shared.repository.impl
 
+import com.lemonkids.shared.auth.TaskSessionGuard
 import com.lemonkids.shared.model.AlarmBackgroundMusicAsset
 import com.lemonkids.shared.model.AlarmBackgroundMusicStorage
 import com.lemonkids.shared.model.FamilyAlarmMusicUpload
@@ -13,13 +14,15 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import java.security.MessageDigest
 import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlin.time.Duration.Companion.minutes
 
 @Singleton
 class SupabaseAlarmBackgroundMusicRepository @Inject constructor(
-    private val supabase: SupabaseClient
+    private val supabase: SupabaseClient,
+    private val sessionGuard: TaskSessionGuard
 ) : AlarmBackgroundMusicRepository {
     private val postgrest get() = supabase.pluginManager.getPlugin(Postgrest)
     private val storage get() = supabase.pluginManager.getPlugin(Storage)
@@ -41,20 +44,27 @@ class SupabaseAlarmBackgroundMusicRepository @Inject constructor(
         (operated + family).filter { it.isUsable() }
     }
 
-    override suspend fun createDownloadUrl(music: AlarmBackgroundMusicAsset): Result<String> = runCatching {
+    override suspend fun createDownloadUrl(music: AlarmBackgroundMusicAsset): Result<String> = try {
         require(music.isUsable()) { "曲目元数据不合法" }
-        if (music.storageBucket == AlarmBackgroundMusicStorage.FAMILY_BUCKET) {
-            // 家庭对象的 SELECT RLS 已校验对象路径中的 family_id 与当前绑定关系。
-            storage.from(AlarmBackgroundMusicStorage.FAMILY_BUCKET).createSignedUrl(music.objectPath, 10.minutes)
-        } else {
-            // 运营曲目仍须由 RPC 再次确认，签名 URL 只在本次下载中使用。
-            val controlledPath: String = postgrest.rpc(
-                function = "get_alarm_background_music_download_target",
-                parameters = mapOf("p_music_id" to music.id)
-            ).decodeSingle()
-            require(controlledPath == music.objectPath) { "曲目对象路径与受控下载目标不一致" }
-            storage.from(AlarmBackgroundMusicStorage.OPERATED_BUCKET).createSignedUrl(controlledPath, 10.minutes)
+        val signedUrl = sessionGuard.execute(null) {
+            if (music.storageBucket == AlarmBackgroundMusicStorage.FAMILY_BUCKET) {
+                // 家庭对象的 SELECT RLS 已校验对象路径中的 family_id 与当前绑定关系。
+                storage.from(AlarmBackgroundMusicStorage.FAMILY_BUCKET).createSignedUrl(music.objectPath, 10.minutes)
+            } else {
+                // 运营曲目仍须由 RPC 再次确认，签名 URL 只在本次下载中使用。
+                val controlledPath: String = postgrest.rpc(
+                    function = "get_alarm_background_music_download_target",
+                    parameters = mapOf("p_music_id" to music.id)
+                ).decodeSingle()
+                require(controlledPath == music.objectPath) { "曲目对象路径与受控下载目标不一致" }
+                storage.from(AlarmBackgroundMusicStorage.OPERATED_BUCKET).createSignedUrl(controlledPath, 10.minutes)
+            }
         }
+        Result.success(signedUrl)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (error: Exception) {
+        Result.failure(error)
     }
 
     override suspend fun uploadFamilyMusic(

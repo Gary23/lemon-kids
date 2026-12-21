@@ -1,6 +1,5 @@
 package com.lemonkids.parent.feature.alarm
 
-import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lemonkids.shared.model.MonitorDevice
@@ -14,7 +13,6 @@ import com.lemonkids.shared.repository.AlarmBackgroundMusicRepository
 import com.lemonkids.shared.repository.AuthRepository
 import com.lemonkids.shared.repository.ChildUserInfo
 import com.lemonkids.shared.repository.RemoteAlarmRepository
-import io.github.jan.supabase.exceptions.RestException
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -174,48 +172,11 @@ class AlarmViewModel @Inject constructor(
                 onFailure = { error ->
                     _uiState.value = _uiState.value.copy(
                         isUploadingMusic = false,
-                        musicUploadError = "上传背景音乐失败：${musicUploadFailureMessage(error)}"
+                        musicUploadError = "上传背景音乐失败：${musicUploadFailureMessage(error, MUSIC_UPLOAD_LOG_TAG)}"
                     )
                 }
             )
         }
-    }
-
-    /** Storage SDK 的原始异常会附带 URL 与请求头，其中可能包含 access token，不能透传到 UI。 */
-    private fun musicUploadFailureMessage(error: Throwable): String {
-        val restError = error.findRestException()
-        // 仅记下状态码与服务端错误码，便于通过 adb 定位；绝不写入 SDK 的 message，
-        // 因为其中包含请求 URL 和 Authorization 请求头。
-        Log.w(
-            MUSIC_UPLOAD_LOG_TAG,
-            "家庭背景音乐上传失败：type=${error::class.simpleName}, " +
-                "httpStatus=${restError?.statusCode ?: "none"}, serverError=${restError?.error ?: "none"}"
-        )
-        val message = restError?.let { "${it.error} ${it.description.orEmpty()}" }.orEmpty()
-        return when {
-            message.startsWith("家庭信息无效") ||
-                message.startsWith("请填写音乐名称") ||
-                message.startsWith("仅支持 MP3 或 OGG") ||
-                message.startsWith("音频文件不能超过") ||
-                message.startsWith("音频时长需为") -> message
-            restError?.statusCode == 401 -> "登录已过期，请退出后重新登录再上传"
-            restError?.statusCode == 403 || message.contains("row-level security", ignoreCase = true) ->
-                "服务器未授予家庭音乐上传权限，请执行最新的 Storage 权限修复 SQL 后重试"
-            restError?.statusCode == 413 -> "音频文件不能超过 5 MB"
-            restError?.statusCode == 415 -> "音频格式不受服务器支持，请选择 MP3 或 OGG"
-            restError?.statusCode == 400 -> "服务器拒绝了该音乐信息，请检查 SQL 是否已完整执行"
-            else -> "上传服务暂时不可用，请检查网络后重试"
-        }
-    }
-
-    /** 异常可能被协程或 SDK 包装，最多沿原因链检查六层。 */
-    private fun Throwable.findRestException(): RestException? {
-        var current: Throwable? = this
-        repeat(6) {
-            if (current is RestException) return current
-            current = current?.cause
-        }
-        return null
     }
 
     fun reportMusicUploadError(message: String) {
