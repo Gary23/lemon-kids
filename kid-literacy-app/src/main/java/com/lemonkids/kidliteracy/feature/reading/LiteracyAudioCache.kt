@@ -85,7 +85,7 @@ class LiteracyAudioCache(
 
     companion object {
         const val CACHE_VERSION = "qwen-v1"
-        const val CHARACTER_CACHE_VERSION = "qwen-v2"
+        const val CHARACTER_CACHE_VERSION = "qwen-v3"
         const val DEFAULT_VOICE_ID = "qwen-audio-3.1-tts-flash-judy-2c05466a07e24e1987236c60625d3e20"
         const val MAX_CACHE_BYTES = 20L * 1024L * 1024L
 

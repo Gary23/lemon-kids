@@ -92,7 +92,7 @@ test('synthesize_literacy_audio 鉴权并校验当前孩子教学内容后按类
     assert.equal(synthCall.body.parameters.rate, 0.85);
     assert.equal(synthCall.body.parameters.format, 'mp3');
 
-    // 2. 单字使用 rate=0.9，升级为 qwen-v2 且通过 SSML 锁定唯一读音
+    // 2. 单字使用 rate=0.9，升级为 qwen-v3，结合第 1 个有效词读成“XX的X”并通过句内部分 SSML 锁定末尾单字读音
     const charResp = await main_handler({
       headers: { authorization: 'Bearer valid-jwt' },
       body: JSON.stringify({
@@ -105,10 +105,10 @@ test('synthesize_literacy_audio 鉴权并校验当前孩子教学内容后按类
     assert.equal(charResp.statusCode, 200);
     const charBody = JSON.parse(charResp.body);
     assert.equal(charBody.rate, 0.9);
-    assert.match(charBody.cacheKey, /^qwen-v2\|.*\|character\|0\.9\|山$/);
+    assert.match(charBody.cacheKey, /^qwen-v3\|.*\|character\|0\.9\|高山的山$/);
     const charSynthCall = fetchCalls.filter((c) => c.url.endsWith('/SpeechSynthesizer'))[1];
     assert.equal(charSynthCall.body.input.enable_ssml, true);
-    assert.equal(charSynthCall.body.input.text, '<speak><phoneme alphabet="py" ph="shan1">山</phoneme></speak>');
+    assert.equal(charSynthCall.body.input.text, '<speak>高山的<phoneme alphabet="py" ph="shan1">山</phoneme></speak>');
 
     // 3. 句子使用 rate=0.9
     const sentResp = await main_handler({
@@ -196,7 +196,7 @@ test('存库直接调用原子归档 RPC，不再查询或清理旧 Storage 教�
   assert.deepEqual(calls[0].body, { p_child_id: childId, p_recognized_character_id: 'rec-1' });
 });
 
-test('多音字单字点读优先按教学语境锁定唯一读音并升级 qwen-v2 缓存键', async () => {
+test('多音字单字点读结合首词拼读并升级 qwen-v3 缓存键，支持无词兜底与首词变更自动失效', async () => {
   assert.equal(
     _private.resolveCharacterPreferredPinyin('朴', [{ text: '朴素' }, { text: '简朴' }], []),
     'pu3'
@@ -214,8 +214,22 @@ test('多音字单字点读优先按教学语境锁定唯一读音并升级 qwen
     'pu3'
   );
 
+  assert.equal(
+    _private.resolveCharacterFirstWord([{ text: '朴素' }, { text: '简朴' }]),
+    '朴素'
+  );
+  assert.equal(
+    _private.resolveCharacterFirstWord([{ text: '   ' }, { text: '123' }, { text: '山水，山峰' }]),
+    '山水'
+  );
+  assert.equal(
+    _private.resolveCharacterFirstWord([]),
+    ''
+  );
+
   const previousFetch = global.fetch;
   const synthBodies = [];
+  let currentWords = [{ text: '朴素' }, { text: '简朴' }];
   global.fetch = async (url, options = {}) => {
     const rawUrl = String(url);
     if (rawUrl.endsWith('/auth/v1/user')) {
@@ -227,7 +241,7 @@ test('多音字单字点读优先按教学语境锁定唯一读音并升级 qwen
         family_id: 'fam-1',
         child_id: childId,
         character: '朴',
-        words: [{ text: '朴素' }, { text: '简朴' }],
+        words: currentWords,
         sentences: [{ text: '他穿着很朴素。' }]
       }]), { status: 200 });
     }
@@ -244,6 +258,7 @@ test('多音字单字点读优先按教学语境锁定唯一读音并升级 qwen
   };
 
   try {
+    // 1. 有词时拼成“朴素的朴”，末尾单字保留 SSML 锁定 pu3
     const resp = await main_handler({
       headers: { authorization: 'Bearer valid-jwt' },
       body: JSON.stringify({
@@ -255,11 +270,51 @@ test('多音字单字点读优先按教学语境锁定唯一读音并升级 qwen
     });
     assert.equal(resp.statusCode, 200);
     const body = JSON.parse(resp.body);
-    assert.match(body.cacheKey, /^qwen-v2\|.*\|character\|0\.9\|朴$/);
-    assert.equal(synthBodies.length, 1);
+    assert.match(body.cacheKey, /^qwen-v3\|.*\|character\|0\.9\|朴素的朴$/);
+
+    // 2. 第 1 个词变更后 cacheKey 自动变为新词“简朴的朴”
+    currentWords = [{ text: '简朴' }];
+    const updatedResp = await main_handler({
+      headers: { authorization: 'Bearer valid-jwt' },
+      body: JSON.stringify({
+        action: 'synthesize_literacy_audio',
+        literacyCharacterId: taskId,
+        contentSource: 'task',
+        targetType: 'character'
+      })
+    });
+    assert.equal(updatedResp.statusCode, 200);
+    const updatedBody = JSON.parse(updatedResp.body);
+    assert.match(updatedBody.cacheKey, /^qwen-v3\|.*\|character\|0\.9\|简朴的朴$/);
+    assert.notEqual(updatedBody.cacheKey, body.cacheKey);
+
+    // 3. 无有效词时回退裸单字“朴”并保留单字 SSML
+    currentWords = [];
+    const fallbackResp = await main_handler({
+      headers: { authorization: 'Bearer valid-jwt' },
+      body: JSON.stringify({
+        action: 'synthesize_literacy_audio',
+        literacyCharacterId: taskId,
+        contentSource: 'task',
+        targetType: 'character'
+      })
+    });
+    assert.equal(fallbackResp.statusCode, 200);
+    const fallbackBody = JSON.parse(fallbackResp.body);
+    assert.match(fallbackBody.cacheKey, /^qwen-v3\|.*\|character\|0\.9\|朴$/);
+
+    assert.equal(synthBodies.length, 3);
     assert.equal(synthBodies[0].input.enable_ssml, true);
     assert.equal(
       synthBodies[0].input.text,
+      '<speak>朴素的<phoneme alphabet="py" ph="pu3">朴</phoneme></speak>'
+    );
+    assert.equal(
+      synthBodies[1].input.text,
+      '<speak>简朴的<phoneme alphabet="py" ph="pu3">朴</phoneme></speak>'
+    );
+    assert.equal(
+      synthBodies[2].input.text,
       '<speak><phoneme alphabet="py" ph="pu3">朴</phoneme></speak>'
     );
   } finally {

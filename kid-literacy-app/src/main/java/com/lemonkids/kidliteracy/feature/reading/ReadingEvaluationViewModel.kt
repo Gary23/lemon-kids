@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.lemonkids.shared.auth.SessionRecoveryCoordinator
 import com.lemonkids.shared.model.ChildLiteracyCharacter
+import com.lemonkids.shared.model.LiteracyExample
 import dagger.hilt.android.lifecycle.HiltViewModel
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.gotrue.Auth
@@ -61,8 +62,37 @@ data class ReadingTarget(
      * 已认识字按入库日期分组后的主字朗读次数；词语仍使用既定的一次规则。
      * null 表示使用默认规则，避免影响待认识字和其他已有调用方。
      */
-    val characterRequiredReadings: Int? = null
-)
+    val characterRequiredReadings: Int? = null,
+    /** 单字点读时的“XX的X”语境短语；为空时回退 displayText 裸单字。 */
+    val pointReadText: String? = null
+) {
+    /** 返回点读播放与本地缓存使用的实际朗读文本。 */
+    fun pointReadSpokenText(): String =
+        pointReadText?.trim()?.takeIf { it.isNotEmpty() } ?: displayText
+}
+
+private val POINT_READ_WORD_SPLIT_REGEX = Regex("[，,、\\s]+")
+private val POINT_READ_CJK_REGEX = Regex("[\\u4E00-\\u9FFF]")
+
+/** 从词条列表中提取第 1 个包含汉字的有效词，用于单字点读“XX的X”语境拼读。 */
+internal fun extractFirstValidPointReadWord(words: List<LiteracyExample>): String? {
+    for (example in words) {
+        val trimmed = example.text.trim()
+        if (trimmed.isEmpty()) continue
+        val firstSegment = trimmed.split(POINT_READ_WORD_SPLIT_REGEX)
+            .firstOrNull { segment -> segment.isNotBlank() && POINT_READ_CJK_REGEX.containsMatchIn(segment) }
+        if (firstSegment != null) return firstSegment
+    }
+    return null
+}
+
+/** 构建主字点读语境短语（如“朴素的朴”）；无有效词语时返回 null 以回退单字。 */
+internal fun buildCharacterPointReadText(character: String, words: List<LiteracyExample>): String? {
+    val normalizedChar = character.trim()
+    if (normalizedChar.isEmpty()) return null
+    val firstWord = extractFirstValidPointReadWord(words) ?: return null
+    return "${firstWord}的$normalizedChar"
+}
 
 data class SynthesizedPointReadingAudio(
     val cacheKey: String,
@@ -416,8 +446,8 @@ class ReadingEvaluationViewModel @Inject constructor(
     fun prefetchPointReadingAudio(targets: List<ReadingTarget>, cache: LiteracyAudioCache) {
         pointReadPrefetchJob?.cancel()
         val pending = targets
-            .distinctBy { "${it.targetType}|${it.displayText.trim()}" }
-            .filter { cache.cachedFileForTarget(it.targetType, it.displayText) == null }
+            .distinctBy { "${it.targetType}|${it.pointReadSpokenText().trim()}" }
+            .filter { cache.cachedFileForTarget(it.targetType, it.pointReadSpokenText()) == null }
         if (pending.isEmpty()) return
 
         pointReadPrefetchJob = viewModelScope.launch {
@@ -425,16 +455,17 @@ class ReadingEvaluationViewModel @Inject constructor(
             coroutineScope {
                 pending.map { target ->
                     async {
+                        val spokenText = target.pointReadSpokenText()
                         semaphore.withPermit {
-                            if (cache.cachedFileForTarget(target.targetType, target.displayText) != null) {
+                            if (cache.cachedFileForTarget(target.targetType, spokenText) != null) {
                                 return@withPermit
                             }
-                            synthesizePointReadingAudio(target, target.displayText)
+                            synthesizePointReadingAudio(target, spokenText)
                                 .onSuccess { synthesized ->
                                     runCatching { cache.put(synthesized.cacheKey, synthesized.mp3Bytes) }
                                 }
                                 .onFailure { error ->
-                                    Log.d("LiteracyAudio", "静默预缓存跳过 ${target.displayText}: ${error.message}")
+                                    Log.d("LiteracyAudio", "静默预缓存跳过 $spokenText: ${error.message}")
                                 }
                         }
                     }

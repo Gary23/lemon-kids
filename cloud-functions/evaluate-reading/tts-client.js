@@ -11,7 +11,7 @@ const DEFAULT_LITERACY_TTS_BASE_URL = 'https://dashscope.aliyuncs.com';
 const DEFAULT_LITERACY_TTS_MODEL = 'qwen-audio-3.1-tts-flash';
 const DEFAULT_LITERACY_TTS_VOICE_ID = 'qwen-audio-3.1-tts-flash-judy-2c05466a07e24e1987236c60625d3e20';
 const LITERACY_TTS_VERSION = 'qwen-v1';
-const CHARACTER_LITERACY_TTS_VERSION = 'qwen-v2';
+const CHARACTER_LITERACY_TTS_VERSION = 'qwen-v3';
 const LITERACY_TTS_SAMPLE_RATE = 24000;
 const LITERACY_TTS_FORMAT = 'mp3';
 
@@ -74,6 +74,19 @@ function escapeXmlText(raw) {
     .replace(/>/g, '&gt;');
 }
 
+function buildCharacterSsmlText(normalizedText, preferredPinyin, targetCharacter) {
+  const normalizedTargetChar = String(targetCharacter || '').trim();
+  if (
+    normalizedTargetChar &&
+    normalizedText.length > normalizedTargetChar.length &&
+    normalizedText.endsWith(normalizedTargetChar)
+  ) {
+    const prefix = normalizedText.slice(0, normalizedText.length - normalizedTargetChar.length);
+    return `<speak>${escapeXmlText(prefix)}<phoneme alphabet="py" ph="${preferredPinyin}">${escapeXmlText(normalizedTargetChar)}</phoneme></speak>`;
+  }
+  return `<speak><phoneme alphabet="py" ph="${preferredPinyin}">${escapeXmlText(normalizedText)}</phoneme></speak>`;
+}
+
 function isMp3Buffer(buffer) {
   if (!Buffer.isBuffer(buffer) || buffer.length < 4) return false;
   return buffer.subarray(0, 3).toString('ascii') === 'ID3'
@@ -84,6 +97,7 @@ async function synthesizeLiteracySpeech({
   text,
   targetType,
   preferredPinyin = '',
+  targetCharacter = '',
   config = resolveLiteracyTtsConfig(),
   fetchImpl = fetch,
   synthTimeoutMs = 6_000,
@@ -114,7 +128,7 @@ async function synthesizeLiteracySpeech({
   const useCharacterSsml = targetType === 'character' && Boolean(normalizedPreferredPinyin);
   const inputPayload = {
     text: useCharacterSsml
-      ? `<speak><phoneme alphabet="py" ph="${normalizedPreferredPinyin}">${escapeXmlText(normalizedText)}</phoneme></speak>`
+      ? buildCharacterSsmlText(normalizedText, normalizedPreferredPinyin, targetCharacter)
       : normalizedText,
     voice: config.voiceId,
     ...(useCharacterSsml ? { enable_ssml: true } : {})

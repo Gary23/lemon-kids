@@ -189,6 +189,7 @@ import com.lemonkids.kidliteracy.feature.reading.TencentEvaluationCredentials
 import com.lemonkids.kidliteracy.feature.reading.PreparedEvaluation
 import com.lemonkids.kidliteracy.feature.reading.LiteracyPracticeProgressStore
 import com.lemonkids.kidliteracy.feature.reading.LiteracyAudioPlayer
+import com.lemonkids.kidliteracy.feature.reading.buildCharacterPointReadText
 import com.lemonkids.kidliteracy.feature.reading.practiceProgressKey
 import com.lemonkids.kidliteracy.feature.reading.practiceProgressSyncKey
 import com.lemonkids.kidliteracy.feature.reading.requiredCorrectReadings
@@ -621,12 +622,21 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
         // 每次点读都会先停掉系统 TTS 与上一条在途合成请求，防止快速连按串音。
         pendingSpeech = null
         tts.stop()
-        val spokenText = if (target.targetType == "word") fallbackText else target.displayText
+        val spokenText = when (target.targetType) {
+            "word" -> fallbackText
+            "character" -> target.pointReadSpokenText()
+            else -> target.displayText
+        }
+        val ttsFallbackText = if (target.targetType == "character") {
+            target.pointReadSpokenText()
+        } else {
+            fallbackText
+        }
         val token = literacyAudioPlayer.beginRequest()
         val cachedFile = literacyAudioPlayer.cachedFile(target.targetType, spokenText)
         if (cachedFile != null) {
             literacyAudioPlayer.playFile(cachedFile, expectedToken = token, label = spokenText) {
-                if (literacyAudioPlayer.isCurrentToken(token)) speakWithContext(fallbackText)
+                if (literacyAudioPlayer.isCurrentToken(token)) speakWithContext(ttsFallbackText)
             }
             return
         }
@@ -642,10 +652,10 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                     expectedToken = token,
                     label = spokenText
                 ) {
-                    if (literacyAudioPlayer.isCurrentToken(token)) speakWithContext(fallbackText)
+                    if (literacyAudioPlayer.isCurrentToken(token)) speakWithContext(ttsFallbackText)
                 }
             } else {
-                speakWithContext(fallbackText)
+                speakWithContext(ttsFallbackText)
             }
         }
     }
@@ -2173,7 +2183,12 @@ internal fun ChildLiteracyCharacter.toLiteracyCard(
     word = character,
     contentSource = ReadingContentSource.TASK,
     character = learningContent(
-        ReadingTarget(id, "character", character),
+        ReadingTarget(
+            literacyCharacterId = id,
+            targetType = "character",
+            displayText = character,
+            pointReadText = buildCharacterPointReadText(character, words)
+        ),
         practiceProgress,
         completed
     ),
@@ -2202,7 +2217,8 @@ internal fun RecognizedCharacter.toLiteracyCard(
             "character",
             character,
             contentSource = ReadingContentSource.RECOGNIZED,
-            characterRequiredReadings = characterRequiredReadings
+            characterRequiredReadings = characterRequiredReadings,
+            pointReadText = buildCharacterPointReadText(character, words)
         ),
         practiceProgress,
         completed = false

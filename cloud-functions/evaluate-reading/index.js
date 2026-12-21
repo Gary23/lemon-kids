@@ -942,6 +942,17 @@ async function generatePhoneticAssets(limit = 50) {
   return result;
 }
 
+function resolveCharacterFirstWord(words) {
+  for (const item of examplesFromJson(words)) {
+    const firstWord = item.text
+      .split(/[，,、\s]+/)
+      .map((segment) => segment.trim())
+      .find((segment) => Boolean(segment) && /[\u4E00-\u9FFF]/.test(segment));
+    if (firstWord) return firstWord;
+  }
+  return '';
+}
+
 function resolveCharacterPreferredPinyin(characterChar, words, sentences) {
   const charText = String(characterChar || '').trim();
   if (!charText) return '';
@@ -982,7 +993,18 @@ async function synthesizeLiteracyAudio(childId, body) {
     body.contentSource
   );
   let spokenText = target.targetText;
-  if (target.targetType === 'word' && typeof body.clickedText === 'string' && body.clickedText.trim()) {
+  let preferredPinyin = '';
+  let targetCharacter = '';
+  if (target.targetType === 'character') {
+    const firstWord = resolveCharacterFirstWord(target.character.words);
+    spokenText = firstWord ? `${firstWord}的${target.targetText}` : target.targetText;
+    preferredPinyin = resolveCharacterPreferredPinyin(
+      target.targetText,
+      target.character.words,
+      target.character.sentences
+    );
+    targetCharacter = target.targetText;
+  } else if (target.targetType === 'word' && typeof body.clickedText === 'string' && body.clickedText.trim()) {
     const requestedWord = body.clickedText.trim();
     const validWords = target.targetText.split(/[，,、\s]+/).filter(Boolean);
     if (!validWords.includes(requestedWord)) {
@@ -990,13 +1012,11 @@ async function synthesizeLiteracyAudio(childId, body) {
     }
     spokenText = requestedWord;
   }
-  const preferredPinyin = target.targetType === 'character'
-    ? resolveCharacterPreferredPinyin(target.targetText, target.character.words, target.character.sentences)
-    : '';
   return synthesizeLiteracySpeech({
     text: spokenText,
     targetType: target.targetType,
     preferredPinyin,
+    targetCharacter,
     config: resolveLiteracyTtsConfig(process.env)
   });
 }
@@ -1999,6 +2019,7 @@ exports._private = {
   topRecognizedCharacter,
   synthesizeLiteracyAudio,
   synthesizeTaskAudio,
+  resolveCharacterFirstWord,
   resolveCharacterPreferredPinyin,
   phonemesForText,
   normalizePhonemeTokens,

@@ -8,6 +8,7 @@ import com.lemonkids.kidliteracy.feature.reading.LiteracyPracticeProgressStoreFa
 import com.lemonkids.kidliteracy.feature.reading.PracticeProgressSyncResult
 import com.lemonkids.kidliteracy.feature.reading.ReadingContentSource
 import com.lemonkids.kidliteracy.feature.reading.ReadingTarget
+import com.lemonkids.kidliteracy.feature.reading.buildCharacterPointReadText
 import com.lemonkids.kidliteracy.feature.reading.practiceProgressKey
 import com.lemonkids.kidliteracy.feature.reading.requiredCorrectReadings
 import com.lemonkids.shared.model.ChildLiteracyCharacter
@@ -443,7 +444,14 @@ internal fun DailyLiteracyTaskSnapshot.toLearningGroup(): List<LiteracyCharacter
 
 /** 返回待认识单字需要参与进度同步和读完判定的练习目标（字、前 2 个非空词、句）。 */
 internal fun ChildLiteracyCharacter.pendingPracticeTargets(): List<ReadingTarget> = buildList {
-    add(ReadingTarget(id, "character", character))
+    add(
+        ReadingTarget(
+            literacyCharacterId = id,
+            targetType = "character",
+            displayText = character,
+            pointReadText = buildCharacterPointReadText(character, words)
+        )
+    )
     words.mapIndexedNotNull { index, example ->
         example.text.takeIf { it.isNotBlank() }?.let { text ->
             ReadingTarget(id, "word", text, itemOrder = index, wordText = text)
@@ -464,7 +472,8 @@ internal fun RecognizedCharacter.recognizedPracticeTargets(characterRequiredRead
             targetType = "character",
             displayText = character,
             contentSource = ReadingContentSource.RECOGNIZED,
-            characterRequiredReadings = characterRequiredReadings
+            characterRequiredReadings = characterRequiredReadings,
+            pointReadText = buildCharacterPointReadText(character, words)
         )
     )
     words.mapIndexedNotNull { index, example ->
