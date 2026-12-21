@@ -54,6 +54,7 @@ const DEEPSEEK_API_URL = 'https://api.deepseek.com/chat/completions';
 // 识字内容固定使用 Flash 模型，避免函数环境变量意外切换到 Pro 模型。
 const DEEPSEEK_MODEL = 'deepseek-v4-flash';
 const MAX_GENERATED_CHARACTERS_PER_REQUEST = 12;
+const MAX_LITERACY_WORDS_PER_CHARACTER = 2;
 // 首次先批量生成；其中词语越界的字再逐个请求九次。这样一个字最多有十次机会，
 // 同时不会让某个字的失败拖累同批已经合规的结果。
 const DEEPSEEK_PER_CHARACTER_RETRY_COUNT = 9;
@@ -342,7 +343,12 @@ function textForExample(rawExample, label, { allowString = false } = {}) {
 }
 
 function validateGeneratedTasks(payload, requestedCharacters, allowedCharacters, options = {}) {
-  const { allowOutOfLibraryWords = false, allowStringSentence = false } = options;
+  const {
+    allowOutOfLibraryWords = false,
+    allowStringSentence = false,
+    maxWords = MAX_LITERACY_WORDS_PER_CHARACTER,
+    truncateExtraWords = false
+  } = options;
   if (!payload || !Array.isArray(payload.items)) throw generationFormatError('返回中缺少 items 数组（字段类型=' + exampleValueType(payload?.items) + '）');
   if (payload.items.length !== requestedCharacters.length) {
     throw new Error(`返回的任务数量不正确：需要 ${requestedCharacters.length} 条，实际 ${payload.items.length} 条`);
@@ -359,8 +365,20 @@ function validateGeneratedTasks(payload, requestedCharacters, allowedCharacters,
     // 仅保留可显示的字符串；空词不写入任务。
     const words = Array.isArray(item.words) ? item.words : [];
     const sentence = textForExample(item.sentence, `“${character}”的句子`, { allowString: allowStringSentence });
-    const normalizedWords = words
+    let normalizedWords = words
       .map((word) => textForExample(word, `“${character}”的词语`));
+    if (!normalizedWords.length) {
+      const message = `“${character}”至少需要 1 个词语`;
+      if (!truncateExtraWords) throw new HttpError(400, message);
+      throw new Error(message);
+    }
+    if (normalizedWords.length > maxWords) {
+      if (truncateExtraWords) {
+        normalizedWords = normalizedWords.slice(0, maxWords);
+      } else {
+        throw new HttpError(400, `“${character}”最多保存 ${maxWords} 个词语`);
+      }
+    }
     for (const word of normalizedWords) {
       if (!word.text.includes(character)) {
         throw new Error(`“${character}”的词语“${word.text}”必须包含该字`);
@@ -415,7 +433,7 @@ function collectValidGeneratedTasks(payload, requestedCharacters, allowedCharact
     const character = typeof item?.character === 'string' ? item.character : '';
     if (!requestedCharacters.includes(character) || validTasks.has(character)) continue;
     try {
-      const [task] = validateGeneratedTasks({ items: [item] }, [character], allowedCharacters, { allowStringSentence: true });
+      const [task] = validateGeneratedTasks({ items: [item] }, [character], allowedCharacters, { allowStringSentence: true, truncateExtraWords: true });
       validTasks.set(character, task);
     } catch (error) {
       errors.push(error.message || `“${character || '未知'}”生成内容不合规`);
@@ -444,7 +462,7 @@ function collectWordFallbackTasks(payload, requestedCharacters, allowedCharacter
         { items: [item] },
         [character],
         allowedCharacters,
-        { allowOutOfLibraryWords: true, allowStringSentence: true }
+        { allowOutOfLibraryWords: true, allowStringSentence: true, truncateExtraWords: true }
       );
       if (task.words.some((word) => outOfLibraryChineseCharacters(word.text, allowedCharacters).length)) {
         fallbackTasks.set(character, task);
@@ -460,7 +478,7 @@ function literacyGenerationPrompt(requestedCharacters, allowedCharacters, previo
   return [
     '你是儿童识字教材编辑。只输出一个 JSON 对象，不要 Markdown、解释或额外字段。',
     '请为每个目标汉字生成一条识字任务。JSON 格式必须为：{"items":[{"character":"字","words":[{"text":"词语"}],"sentence":{"text":"句子"}}]}。',
-    '每个目标字必须恰好出现一次。每个 words 提供 1 到 3 个词语即可，不要求凑满 3 个；优先提供至少两个汉字的、有学习意义的词语，不要只返回目标字本身。',
+    `每个目标字必须恰好出现一次。每个 words 提供 ${MAX_LITERACY_WORDS_PER_CHARACTER} 个词语（至少 1 个、最多 ${MAX_LITERACY_WORDS_PER_CHARACTER} 个）；优先提供至少两个汉字的、有学习意义的词语，不要只返回目标字本身。`,
     '每个词语和句子都必须包含对应目标字。这是硬性要求。句子不限制长度，但应是可供儿童朗读的完整短句，不要只返回目标字本身。绝对不要返回拼音、注音、pinyins 或其他发音字段。',
     '词语中的汉字应全部取自“允许汉字”；句子最多可出现 2 个“允许汉字”之外的汉字。不得使用英文、数字、空格或任何其他符号。句中只可使用中文逗号、句号、问号、叹号、顿号，标点可省略。',
     '输出前请逐项自检：items 数量等于目标字数量；每个词语和句子均包含对应目标字；词语不含字库外汉字，句子最多含 2 个字库外汉字。不要输出自检过程。',
@@ -651,7 +669,7 @@ async function loadHelpedCharacter(childId, helpRequestId) {
 
 function reusableHelpTask(row, character) {
   const words = Array.isArray(row?.words) ? row.words.filter((item) =>
-    typeof item?.text === 'string' && item.text.includes(character)).slice(0, 3) : [];
+    typeof item?.text === 'string' && item.text.includes(character)).slice(0, MAX_LITERACY_WORDS_PER_CHARACTER) : [];
   const sentence = Array.isArray(row?.sentences) ? row.sentences.find((item) =>
     typeof item?.text === 'string' && item.text.includes(character)) : null;
   return words.length && sentence ? { character, words, sentence } : null;
@@ -924,6 +942,47 @@ async function generatePhoneticAssets(limit = 50) {
   return result;
 }
 
+function resolveCharacterFirstWord(words) {
+  for (const item of examplesFromJson(words)) {
+    const firstWord = item.text
+      .split(/[，,、\s]+/)
+      .map((segment) => segment.trim())
+      .find((segment) => Boolean(segment) && /[\u4E00-\u9FFF]/.test(segment));
+    if (firstWord) return firstWord;
+  }
+  return '';
+}
+
+function resolveCharacterPreferredPinyin(characterChar, words, sentences) {
+  const charText = String(characterChar || '').trim();
+  if (!charText) return '';
+  const contextTexts = [
+    ...examplesFromJson(words).map((item) => item.text),
+    ...examplesFromJson(sentences).map((item) => item.text)
+  ];
+  for (const text of contextTexts) {
+    const chars = Array.from(text);
+    const charIndex = chars.indexOf(charText);
+    if (charIndex < 0) continue;
+    const pinyins = pinyin(text, { toneType: 'num', type: 'array', v: true });
+    const candidate = typeof pinyins?.[charIndex] === 'string'
+      ? pinyins[charIndex].trim().toLowerCase()
+      : '';
+    if (/^[a-zv]+0$/.test(candidate)) {
+      return `${candidate.slice(0, -1)}5`;
+    }
+    if (/^[a-zv]+[1-5]$/.test(candidate)) {
+      return candidate;
+    }
+  }
+  const fallback = pinyin(charText, { toneType: 'num', type: 'array', v: true })?.[0];
+  const normalizedFallback = typeof fallback === 'string' ? fallback.trim().toLowerCase() : '';
+  if (/^[a-zv]+0$/.test(normalizedFallback)) {
+    return `${normalizedFallback.slice(0, -1)}5`;
+  }
+  return /^[a-zv]+[1-5]$/.test(normalizedFallback) ? normalizedFallback : '';
+}
+
 async function synthesizeLiteracyAudio(childId, body) {
   const target = await loadTarget(
     childId,
@@ -934,7 +993,18 @@ async function synthesizeLiteracyAudio(childId, body) {
     body.contentSource
   );
   let spokenText = target.targetText;
-  if (target.targetType === 'word' && typeof body.clickedText === 'string' && body.clickedText.trim()) {
+  let preferredPinyin = '';
+  let targetCharacter = '';
+  if (target.targetType === 'character') {
+    const firstWord = resolveCharacterFirstWord(target.character.words);
+    spokenText = firstWord ? `${firstWord}的${target.targetText}` : target.targetText;
+    preferredPinyin = resolveCharacterPreferredPinyin(
+      target.targetText,
+      target.character.words,
+      target.character.sentences
+    );
+    targetCharacter = target.targetText;
+  } else if (target.targetType === 'word' && typeof body.clickedText === 'string' && body.clickedText.trim()) {
     const requestedWord = body.clickedText.trim();
     const validWords = target.targetText.split(/[，,、\s]+/).filter(Boolean);
     if (!validWords.includes(requestedWord)) {
@@ -945,6 +1015,8 @@ async function synthesizeLiteracyAudio(childId, body) {
   return synthesizeLiteracySpeech({
     text: spokenText,
     targetType: target.targetType,
+    preferredPinyin,
+    targetCharacter,
     config: resolveLiteracyTtsConfig(process.env)
   });
 }
@@ -1463,9 +1535,14 @@ function normalizeParentPassStarSnapshot(value, character, contentSource = 'task
     }
     return states.map((state, index) => normalizeState(state, examples[index].text, `${label}${index + 1}`));
   };
+  const allWords = examplesFromJson(character.words);
+  const visibleWords = allWords.slice(0, MAX_LITERACY_WORDS_PER_CHARACTER);
+  const expectedWords = Array.isArray(value.words) && value.words.length === visibleWords.length
+    ? visibleWords
+    : allWords;
   return {
     character: normalizeState(value.character, character.character, '字'),
-    words: normalizeExamples(value.words, examplesFromJson(character.words), '词'),
+    words: normalizeExamples(value.words, expectedWords, '词'),
     // 已认识字是复习模式，客户端只展示字和词；数据库保留的历史句子不属于本次
     // 可通过的学习项，审计快照也必须为空。
     sentences: normalizeExamples(
@@ -1942,6 +2019,8 @@ exports._private = {
   topRecognizedCharacter,
   synthesizeLiteracyAudio,
   synthesizeTaskAudio,
+  resolveCharacterFirstWord,
+  resolveCharacterPreferredPinyin,
   phonemesForText,
   normalizePhonemeTokens,
   wordListForPhonemeTokens,

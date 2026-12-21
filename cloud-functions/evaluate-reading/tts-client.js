@@ -11,6 +11,7 @@ const DEFAULT_LITERACY_TTS_BASE_URL = 'https://dashscope.aliyuncs.com';
 const DEFAULT_LITERACY_TTS_MODEL = 'qwen-audio-3.1-tts-flash';
 const DEFAULT_LITERACY_TTS_VOICE_ID = 'qwen-audio-3.1-tts-flash-judy-2c05466a07e24e1987236c60625d3e20';
 const LITERACY_TTS_VERSION = 'qwen-v1';
+const CHARACTER_LITERACY_TTS_VERSION = 'qwen-v3';
 const LITERACY_TTS_SAMPLE_RATE = 24000;
 const LITERACY_TTS_FORMAT = 'mp3';
 
@@ -49,8 +50,41 @@ function rateForTargetType(targetType) {
   return rate;
 }
 
+function cacheVersionForTargetType(targetType) {
+  return targetType === 'character' ? CHARACTER_LITERACY_TTS_VERSION : LITERACY_TTS_VERSION;
+}
+
 function buildLiteracyTtsCacheKey({ voiceId, targetType, rate, text }) {
-  return `${LITERACY_TTS_VERSION}|${voiceId}|${targetType}|${rate}|${text}`;
+  return `${cacheVersionForTargetType(targetType)}|${voiceId}|${targetType}|${rate}|${text}`;
+}
+
+function normalizePreferredPinyin(raw) {
+  const normalized = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/ü/g, 'v')
+    .replace(/u:/g, 'v');
+  return /^[a-zv]+[1-5]$/.test(normalized) ? normalized : '';
+}
+
+function escapeXmlText(raw) {
+  return String(raw || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function buildCharacterSsmlText(normalizedText, preferredPinyin, targetCharacter) {
+  const normalizedTargetChar = String(targetCharacter || '').trim();
+  if (
+    normalizedTargetChar &&
+    normalizedText.length > normalizedTargetChar.length &&
+    normalizedText.endsWith(normalizedTargetChar)
+  ) {
+    const prefix = normalizedText.slice(0, normalizedText.length - normalizedTargetChar.length);
+    return `<speak>${escapeXmlText(prefix)}<phoneme alphabet="py" ph="${preferredPinyin}">${escapeXmlText(normalizedTargetChar)}</phoneme></speak>`;
+  }
+  return `<speak><phoneme alphabet="py" ph="${preferredPinyin}">${escapeXmlText(normalizedText)}</phoneme></speak>`;
 }
 
 function isMp3Buffer(buffer) {
@@ -62,6 +96,8 @@ function isMp3Buffer(buffer) {
 async function synthesizeLiteracySpeech({
   text,
   targetType,
+  preferredPinyin = '',
+  targetCharacter = '',
   config = resolveLiteracyTtsConfig(),
   fetchImpl = fetch,
   synthTimeoutMs = 6_000,
@@ -86,6 +122,17 @@ async function synthesizeLiteracySpeech({
     rate,
     text: normalizedText
   });
+  const normalizedPreferredPinyin = targetType === 'character'
+    ? normalizePreferredPinyin(preferredPinyin)
+    : '';
+  const useCharacterSsml = targetType === 'character' && Boolean(normalizedPreferredPinyin);
+  const inputPayload = {
+    text: useCharacterSsml
+      ? buildCharacterSsmlText(normalizedText, normalizedPreferredPinyin, targetCharacter)
+      : normalizedText,
+    voice: config.voiceId,
+    ...(useCharacterSsml ? { enable_ssml: true } : {})
+  };
 
   const synthResponse = await fetchImpl(
     `${config.baseHost}/api/v1/services/audio/tts/SpeechSynthesizer`,
@@ -97,10 +144,7 @@ async function synthesizeLiteracySpeech({
       },
       body: JSON.stringify({
         model: config.model,
-        input: {
-          text: normalizedText,
-          voice: config.voiceId
-        },
+        input: inputPayload,
         parameters: {
           format: config.format,
           sample_rate: config.sampleRate,
@@ -196,6 +240,7 @@ async function synthesizeTaskSpeech({
 }
 
 module.exports = {
+  CHARACTER_LITERACY_TTS_VERSION,
   DEFAULT_LITERACY_TTS_BASE_URL,
   DEFAULT_LITERACY_TTS_MODEL,
   DEFAULT_LITERACY_TTS_VOICE_ID,
@@ -204,7 +249,9 @@ module.exports = {
   TASK_TTS_MAX_LENGTH,
   buildLiteracyTtsCacheKey,
   buildTaskSpokenText,
+  cacheVersionForTargetType,
   isMp3Buffer,
+  normalizePreferredPinyin,
   normalizeTtsBaseHost,
   rateForTargetType,
   resolveLiteracyTtsConfig,
