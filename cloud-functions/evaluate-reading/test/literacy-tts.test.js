@@ -92,7 +92,7 @@ test('synthesize_literacy_audio 鉴权并校验当前孩子教学内容后按类
     assert.equal(synthCall.body.parameters.rate, 0.85);
     assert.equal(synthCall.body.parameters.format, 'mp3');
 
-    // 2. 单字使用 rate=0.9
+    // 2. 单字使用 rate=0.9，升级为 qwen-v2 且通过 SSML 锁定唯一读音
     const charResp = await main_handler({
       headers: { authorization: 'Bearer valid-jwt' },
       body: JSON.stringify({
@@ -103,7 +103,12 @@ test('synthesize_literacy_audio 鉴权并校验当前孩子教学内容后按类
       })
     });
     assert.equal(charResp.statusCode, 200);
-    assert.equal(JSON.parse(charResp.body).rate, 0.9);
+    const charBody = JSON.parse(charResp.body);
+    assert.equal(charBody.rate, 0.9);
+    assert.match(charBody.cacheKey, /^qwen-v2\|.*\|character\|0\.9\|山$/);
+    const charSynthCall = fetchCalls.filter((c) => c.url.endsWith('/SpeechSynthesizer'))[1];
+    assert.equal(charSynthCall.body.input.enable_ssml, true);
+    assert.equal(charSynthCall.body.input.text, '<speak><phoneme alphabet="py" ph="shan1">山</phoneme></speak>');
 
     // 3. 句子使用 rate=0.9
     const sentResp = await main_handler({
@@ -189,4 +194,75 @@ test('存库直接调用原子归档 RPC，不再查询或清理旧 Storage 教�
   assert.equal(calls.length, 1);
   assert.equal(calls[0].path, 'rpc/archive_recognized_character_with_phonetic_assets');
   assert.deepEqual(calls[0].body, { p_child_id: childId, p_recognized_character_id: 'rec-1' });
+});
+
+test('多音字单字点读优先按教学语境锁定唯一读音并升级 qwen-v2 缓存键', async () => {
+  assert.equal(
+    _private.resolveCharacterPreferredPinyin('朴', [{ text: '朴素' }, { text: '简朴' }], []),
+    'pu3'
+  );
+  assert.equal(
+    _private.resolveCharacterPreferredPinyin('长', [{ text: '长大' }], []),
+    'zhang3'
+  );
+  assert.equal(
+    _private.resolveCharacterPreferredPinyin('乐', [], [{ text: '我很快乐' }]),
+    'le4'
+  );
+  assert.equal(
+    _private.resolveCharacterPreferredPinyin('朴', [], []),
+    'pu3'
+  );
+
+  const previousFetch = global.fetch;
+  const synthBodies = [];
+  global.fetch = async (url, options = {}) => {
+    const rawUrl = String(url);
+    if (rawUrl.endsWith('/auth/v1/user')) {
+      return new Response(JSON.stringify({ id: childId }), { status: 200 });
+    }
+    if (rawUrl.includes('/rest/v1/child_literacy_characters?')) {
+      return new Response(JSON.stringify([{
+        id: taskId,
+        family_id: 'fam-1',
+        child_id: childId,
+        character: '朴',
+        words: [{ text: '朴素' }, { text: '简朴' }],
+        sentences: [{ text: '他穿着很朴素。' }]
+      }]), { status: 200 });
+    }
+    if (rawUrl.endsWith('/api/v1/services/audio/tts/SpeechSynthesizer')) {
+      synthBodies.push(JSON.parse(options.body));
+      return new Response(JSON.stringify({
+        output: { audio: { url: 'http://oss.example.com/pu3.mp3' } }
+      }), { status: 200 });
+    }
+    if (rawUrl === 'http://oss.example.com/pu3.mp3') {
+      return new Response(fakeMp3, { status: 200 });
+    }
+    throw new Error(`unexpected fetch: ${rawUrl}`);
+  };
+
+  try {
+    const resp = await main_handler({
+      headers: { authorization: 'Bearer valid-jwt' },
+      body: JSON.stringify({
+        action: 'synthesize_literacy_audio',
+        literacyCharacterId: taskId,
+        contentSource: 'task',
+        targetType: 'character'
+      })
+    });
+    assert.equal(resp.statusCode, 200);
+    const body = JSON.parse(resp.body);
+    assert.match(body.cacheKey, /^qwen-v2\|.*\|character\|0\.9\|朴$/);
+    assert.equal(synthBodies.length, 1);
+    assert.equal(synthBodies[0].input.enable_ssml, true);
+    assert.equal(
+      synthBodies[0].input.text,
+      '<speak><phoneme alphabet="py" ph="pu3">朴</phoneme></speak>'
+    );
+  } finally {
+    global.fetch = previousFetch;
+  }
 });

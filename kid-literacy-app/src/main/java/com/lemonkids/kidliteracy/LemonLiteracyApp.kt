@@ -249,7 +249,7 @@ private data class SelectedStudyCharacter(
     val characterId: String
 )
 
-private data class LiteracyCard(
+internal data class LiteracyCard(
     val literacyCharacterId: String,
     val word: String,
     val contentSource: ReadingContentSource = ReadingContentSource.TASK,
@@ -2163,7 +2163,9 @@ private fun EvaluationPreparationOverlay() {
     }
 }
 
-private fun ChildLiteracyCharacter.toLiteracyCard(
+internal const val MAX_DISPLAY_WORDS_PER_CHARACTER = 2
+
+internal fun ChildLiteracyCharacter.toLiteracyCard(
     practiceProgress: Map<String, Int>,
     completed: Boolean
 ) = LiteracyCard(
@@ -2179,7 +2181,7 @@ private fun ChildLiteracyCharacter.toLiteracyCard(
         example.text.takeIf { it.isNotBlank() }?.let { text ->
             learningContent(ReadingTarget(id, "word", text, itemOrder = index, wordText = text), practiceProgress, completed)
         }
-    },
+    }.take(MAX_DISPLAY_WORDS_PER_CHARACTER),
     sentences = sentences.mapIndexedNotNull { index, example ->
         example.text.takeIf { it.isNotBlank() }?.let { text ->
             learningContent(ReadingTarget(id, "sentence", text, itemOrder = index, sentenceText = text), practiceProgress, completed)
@@ -2187,7 +2189,7 @@ private fun ChildLiteracyCharacter.toLiteracyCard(
     }
 )
 
-private fun RecognizedCharacter.toLiteracyCard(
+internal fun RecognizedCharacter.toLiteracyCard(
     practiceProgress: Map<String, Int>,
     characterRequiredReadings: Int
 ) = LiteracyCard(
@@ -2213,7 +2215,7 @@ private fun RecognizedCharacter.toLiteracyCard(
                 completed = false
             )
         }
-    },
+    }.take(MAX_DISPLAY_WORDS_PER_CHARACTER),
     // 已认识字为复习模式：只练主字与词语，不展示句子，完成判定也不能包含句子星数。
     sentences = emptyList()
 )
@@ -3916,7 +3918,7 @@ private fun EditableLiteracyTaskCard(
                 onValueChange = onWordsChange,
                 modifier = Modifier.fillMaxWidth(),
                 label = { Text("词语（可编辑）") },
-                supportingText = { Text("用顿号、逗号或空格分隔，可保留 1～3 个词") },
+                supportingText = { Text("用顿号、逗号或空格分隔，可保留 1～2 个词") },
                 shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
                     focusedBorderColor = Sky,
@@ -3949,9 +3951,15 @@ private fun EditableLiteracyTaskCard(
     }
 }
 
-/** 词数、词长和句长不作本地限制；词句归属到某个识字任务时必须包含该目标字。 */
-private fun validateEditedLiteracyTasks(tasks: List<GeneratedLiteracyTask>): String? {
+/** 每个字需保留 1～2 个词；词句归属到某个识字任务时必须包含该目标字。 */
+internal fun validateEditedLiteracyTasks(tasks: List<GeneratedLiteracyTask>): String? {
     tasks.forEach { task ->
+        if (task.words.isEmpty()) {
+            return "“${task.character}”至少保留 1 个词语"
+        }
+        if (task.words.size > MAX_DISPLAY_WORDS_PER_CHARACTER) {
+            return "“${task.character}”最多保留 $MAX_DISPLAY_WORDS_PER_CHARACTER 个词语，请删减后再保存"
+        }
         val invalidWord = task.words.firstOrNull { !it.text.contains(task.character) }
         if (invalidWord != null) {
             return "“${task.character}”的词语“${invalidWord.text}”必须包含该字"

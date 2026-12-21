@@ -20,8 +20,9 @@ class LiteracyAudioCache(
         spokenText: String,
         voiceId: String = DEFAULT_VOICE_ID
     ): String {
+        val version = cacheVersionForTargetType(targetType)
         val rate = rateForTargetType(targetType)
-        return "$CACHE_VERSION|$voiceId|$targetType|$rate|${spokenText.trim()}"
+        return "$version|$voiceId|$targetType|$rate|${spokenText.trim()}"
     }
 
     fun cachedFile(cacheKey: String): File? = synchronized(lock) {
@@ -84,8 +85,12 @@ class LiteracyAudioCache(
 
     companion object {
         const val CACHE_VERSION = "qwen-v1"
+        const val CHARACTER_CACHE_VERSION = "qwen-v2"
         const val DEFAULT_VOICE_ID = "qwen-audio-3.1-tts-flash-judy-2c05466a07e24e1987236c60625d3e20"
         const val MAX_CACHE_BYTES = 20L * 1024L * 1024L
+
+        fun cacheVersionForTargetType(targetType: String): String =
+            if (targetType == "character") CHARACTER_CACHE_VERSION else CACHE_VERSION
 
         fun rateForTargetType(targetType: String): Double = when (targetType) {
             "character" -> 0.9

@@ -16,7 +16,7 @@ class LiteracyAudioCacheTest {
         try {
             val cache = LiteracyAudioCache(tempDir)
             assertEquals(
-                "qwen-v1|${LiteracyAudioCache.DEFAULT_VOICE_ID}|character|0.9|山",
+                "qwen-v2|${LiteracyAudioCache.DEFAULT_VOICE_ID}|character|0.9|山",
                 cache.cacheKeyFor("character", " 山 ")
             )
             assertEquals(

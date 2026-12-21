@@ -441,14 +441,14 @@ internal fun DailyLiteracyTaskSnapshot.toLearningGroup(): List<LiteracyCharacter
         )
     }.orEmpty()
 
-/** 返回待认识单字需要参与进度同步和读完判定的练习目标（字、词、句）。 */
+/** 返回待认识单字需要参与进度同步和读完判定的练习目标（字、前 2 个非空词、句）。 */
 internal fun ChildLiteracyCharacter.pendingPracticeTargets(): List<ReadingTarget> = buildList {
     add(ReadingTarget(id, "character", character))
-    words.forEachIndexed { index, example ->
+    words.mapIndexedNotNull { index, example ->
         example.text.takeIf { it.isNotBlank() }?.let { text ->
-            add(ReadingTarget(id, "word", text, itemOrder = index, wordText = text))
+            ReadingTarget(id, "word", text, itemOrder = index, wordText = text)
         }
-    }
+    }.take(2).forEach(::add)
     sentences.forEachIndexed { index, example ->
         example.text.takeIf { it.isNotBlank() }?.let { text ->
             add(ReadingTarget(id, "sentence", text, itemOrder = index, sentenceText = text))
@@ -456,7 +456,7 @@ internal fun ChildLiteracyCharacter.pendingPracticeTargets(): List<ReadingTarget
     }
 }
 
-/** 返回已认识复习单字的练习目标（仅主字与全部非空词语，与首页变绿口径一致）。 */
+/** 返回已认识复习单字的练习目标（仅主字与前 2 个非空词语，与首页变绿口径一致）。 */
 internal fun RecognizedCharacter.recognizedPracticeTargets(characterRequiredReadings: Int): List<ReadingTarget> = buildList {
     add(
         ReadingTarget(
@@ -467,20 +467,18 @@ internal fun RecognizedCharacter.recognizedPracticeTargets(characterRequiredRead
             characterRequiredReadings = characterRequiredReadings
         )
     )
-    words.forEachIndexed { index, example ->
+    words.mapIndexedNotNull { index, example ->
         example.text.takeIf { it.isNotBlank() }?.let { text ->
-            add(
-                ReadingTarget(
-                    literacyCharacterId = id,
-                    targetType = "word",
-                    displayText = text,
-                    itemOrder = index,
-                    wordText = text,
-                    contentSource = ReadingContentSource.RECOGNIZED
-                )
+            ReadingTarget(
+                literacyCharacterId = id,
+                targetType = "word",
+                displayText = text,
+                itemOrder = index,
+                wordText = text,
+                contentSource = ReadingContentSource.RECOGNIZED
             )
         }
-    }
+    }.take(2).forEach(::add)
 }
 
 internal fun RecognizedCharacter.isRecognizedPracticeComplete(
