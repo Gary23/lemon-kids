@@ -16,20 +16,24 @@ import com.lemonkids.kidtask.util.KidTtsManager
 import com.lemonkids.kidtask.util.TaskTtsTextFormatter
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.android.lifecycle.HiltViewModel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
-import kotlin.coroutines.coroutineContext
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.coroutineContext
 import java.time.LocalDate
 import javax.inject.Inject
 
@@ -48,6 +52,8 @@ data class HomeUiState(
     val allTasksDoneToday: Boolean = false,
     val showCelebration: Boolean = false,
     val isLoading: Boolean = false,
+    /** 顶栏手动刷新中；仅驱动刷新按钮旋转，不遮挡已有任务列表。 */
+    val isManualRefreshing: Boolean = false,
     /** 首屏任务和分类均已取得首次结果（或加载超时），才能渲染分类列表。 */
     val isInitialDataReady: Boolean = false,
     /** 分类读取失败：保留已有分类继续使用，同时提示可重试，不退出首页。 */
@@ -83,6 +89,8 @@ class HomeViewModel @Inject constructor(
     private var initialLoadTimedOut = false
     private var categoriesFamilyId: String? = null
     private var categoriesJob: Job? = null
+    private val manualRefreshCoordinator = ManualRefreshCoordinator()
+    private var manualRefreshJob: Job? = null
     /** 等待仓库返回新快照期间保留本地状态，避免旧的轮询结果把卡片改回去。 */
     private val optimisticTaskStatuses = mutableMapOf<String, TaskStatus>()
     private val taskActions = TaskActionRunner()
@@ -117,6 +125,7 @@ class HomeViewModel @Inject constructor(
                 // 观察所有任务（非删除），在内存中分类过滤
                 taskRepository.observeChildTasks(userId).collect { tasks ->
                     if (!isCurrentTaskUser(userId)) return@collect
+                    manualRefreshCoordinator.onTasksEmitted()
                     latestTaskStatuses = tasks.associate { it.id to it.status }
                     val today = LocalDate.now()
                     val todayStr = today.toString()
@@ -192,6 +201,7 @@ class HomeViewModel @Inject constructor(
 
             launch {
                 rewardRepository.getCurrentPoints(userId).collect { points ->
+                    manualRefreshCoordinator.onPointsEmitted()
                     _uiState.value = _uiState.value.copy(
                         points = points,
                         isPointsLoaded = true,
@@ -362,6 +372,35 @@ class HomeViewModel @Inject constructor(
         }
     }
 
+    /** 顶栏手动刷新：并发拉取任务、积分与分类，带防重入、最短 500ms 旋转及 5,000ms 超时兜底。 */
+    fun refreshManually() {
+        if (_uiState.value.isManualRefreshing) return
+        if (!manualRefreshCoordinator.tryStart()) return
+        _uiState.value = _uiState.value.copy(isManualRefreshing = true)
+        manualRefreshJob = viewModelScope.launch(start = CoroutineStart.UNDISPATCHED) {
+            manualRefreshCoordinator.execute(
+                trigger = {
+                    viewModelScope.launch {
+                        try {
+                            taskRepository.refreshTasks()
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (error: Exception) {
+                            Log.w(TAG, "手动刷新任务失败 (${error.javaClass.simpleName})")
+                        }
+                    }
+                    rewardRepository.requestPointsRefresh()
+                    if (categoriesFamilyId != null) {
+                        retryCategories()
+                    }
+                },
+                onFinished = {
+                    _uiState.value = _uiState.value.copy(isManualRefreshing = false)
+                }
+            )
+        }
+    }
+
     private fun loadOrderFor(childId: String, date: String) {
         if (orderChildId == childId && orderDate == date) return
         orderChildId = childId
@@ -439,6 +478,69 @@ class HomeViewModel @Inject constructor(
         dueDate = dueDate, dueTime = dueTime, rewardPoints = rewardPoints, penaltyPoints = penaltyPoints,
         sourceCategoryId = sourceCategoryId
     )
+}
+
+/** 协调顶栏手动刷新的防重入、最短 500ms 展示、双流就绪结束与 5,000ms 超时兜底。 */
+internal class ManualRefreshCoordinator(
+    private val minDurationMs: Long = MIN_DURATION_MS,
+    private val timeoutMs: Long = TIMEOUT_MS
+) {
+    private val tasksEmissionCount = MutableStateFlow(0L)
+    private val pointsEmissionCount = MutableStateFlow(0L)
+    private var isRefreshing = false
+
+    val currentTasksEmissionCount: Long
+        get() = tasksEmissionCount.value
+
+    val currentPointsEmissionCount: Long
+        get() = pointsEmissionCount.value
+
+    fun onTasksEmitted() {
+        tasksEmissionCount.update { it + 1 }
+    }
+
+    fun onPointsEmitted() {
+        pointsEmissionCount.update { it + 1 }
+    }
+
+    fun tryStart(): Boolean {
+        if (isRefreshing) return false
+        isRefreshing = true
+        return true
+    }
+
+    suspend fun execute(
+        trigger: () -> Unit,
+        onFinished: () -> Unit
+    ) {
+        val startTasksCount = tasksEmissionCount.value
+        val startPointsCount = pointsEmissionCount.value
+        try {
+            trigger()
+            withTimeoutOrNull(timeoutMs) {
+                coroutineScope {
+                    val minDisplayJob = launch { delay(minDurationMs) }
+                    val tasksReadyJob = launch {
+                        tasksEmissionCount.first { it > startTasksCount }
+                    }
+                    val pointsReadyJob = launch {
+                        pointsEmissionCount.first { it > startPointsCount }
+                    }
+                    minDisplayJob.join()
+                    tasksReadyJob.join()
+                    pointsReadyJob.join()
+                }
+            }
+        } finally {
+            isRefreshing = false
+            onFinished()
+        }
+    }
+
+    companion object {
+        const val MIN_DURATION_MS = 500L
+        const val TIMEOUT_MS = 5_000L
+    }
 }
 
 /** 两个任务页面共用的写入入口：不重试写操作，取消不转成业务失败。 */

@@ -32,6 +32,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.DropdownMenu
@@ -55,6 +56,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -83,7 +85,7 @@ import com.lemonkids.shared.di.SupabaseEnvironment
 import kotlin.math.roundToInt
 
 /**
- * 极简单行顶栏：品牌标识 + 今日任务/任务日历分段切换 + 紧凑进度条 + 总积分胶囊 + 头像账号菜单。
+ * 极简单行顶栏：品牌标识 + 今日任务/任务日历分段切换 + 紧凑进度条 + 总积分胶囊 + 手动刷新按钮 + 头像账号菜单。
  */
 @Composable
 fun KidTaskTopBar(
@@ -103,7 +105,9 @@ fun KidTaskTopBar(
     onPlanClick: () -> Unit,
     onLocalServerSettingsClick: () -> Unit,
     onSwitchAccountClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isRefreshing: Boolean = false,
+    onRefreshClick: () -> Unit = {}
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
 
@@ -189,7 +193,7 @@ fun KidTaskTopBar(
                         .padding(horizontal = 12.dp)
                 )
 
-                // 右侧：总积分胶囊 + 圆形头像菜单
+                // 右侧：总积分胶囊 + 手动刷新按钮 + 圆形头像菜单
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -200,6 +204,11 @@ fun KidTaskTopBar(
                         impactNonce = pointsImpactNonce,
                         dropNonce = pointsDropNonce,
                         onPositioned = onPointsPillPositioned
+                    )
+
+                    TopBarRefreshButton(
+                        isRefreshing = isRefreshing,
+                        onClick = onRefreshClick
                     )
 
                     Box {
@@ -267,6 +276,57 @@ fun KidTaskTopBar(
                 }
             }
             HorizontalDivider(color = Color(0xFFE8EEF5), thickness = 1.dp)
+        }
+    }
+}
+
+@Composable
+private fun TopBarRefreshButton(
+    isRefreshing: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val rotation = if (isRefreshing) {
+        val transition = rememberInfiniteTransition(label = "顶栏刷新旋转")
+        val animatedAngle by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 850, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "刷新图标角度"
+        )
+        animatedAngle
+    } else {
+        0f
+    }
+
+    val description = if (isRefreshing) "正在刷新任务和星星" else "刷新任务和星星"
+
+    Surface(
+        modifier = modifier
+            .size(32.dp)
+            .clip(CircleShape)
+            .clickable(
+                enabled = !isRefreshing,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .semantics { contentDescription = description },
+        shape = CircleShape,
+        color = if (isRefreshing) Color(0xFFFEFCE8) else Color.White,
+        border = BorderStroke(1.dp, if (isRefreshing) Color(0xFFFDE047) else Color(0xFFE2E8F0))
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = Icons.Filled.Refresh,
+                contentDescription = null,
+                tint = if (isRefreshing) Color(0xFFB45309) else SlateInk,
+                modifier = Modifier
+                    .size(17.dp)
+                    .graphicsLayer { rotationZ = rotation }
+            )
         }
     }
 }
