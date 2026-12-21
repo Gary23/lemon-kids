@@ -72,6 +72,8 @@
 | `sql/20261218_reward_soft_delete_verify.sql` | 单事务内验证 `deleted_at` 列/约束/RPC、大心愿名额释放、物理删除禁止、孩子端隐藏/禁兑/幂等重放/标记已使用/取消退星及越权拒绝，末尾 `ROLLBACK` | 已执行 `20261218_reward_soft_delete.sql` 且库中存在同家庭家长与孩子账号 |
 | `sql/20261218_redemption_image_snapshot.sql` | 为 `public.reward_redemptions` 增加 `image_path_snapshot` 列并回填既有未删图兑换记录；升级 `redeem_reward` 写入图片快照；升级 `can_delete_reward_image` 与 `delete_reward` 保护仍在兑换快照中的存储图片不被删除 | 已执行 `20261004_reward_images.sql`、`20260930_kid_real_rewards.sql` 与 `20261218_reward_soft_delete.sql`；已在目标环境执行 |
 | `sql/20261218_redemption_image_snapshot_verify.sql` | 单事务内验证 `image_path_snapshot` 列/约束/写入、已兑换删奖与换图防误删、未兑换清理、跨家庭路径拦截及孩子读取/退星留存，末尾 `ROLLBACK` | 已执行 `20261218_redemption_image_snapshot.sql` 且库中存在同家庭家长与孩子账号 |
+| `sql/20261221_pomodoro_alert_music.sql` | 扩展 `can_read_alarm_background_music` / `can_read_family_alarm_background_music` 放行已绑定 `type = 'task'` 设备；新建 `child_pomodoro_settings` 表、只读 RLS 与 `get_child_pomodoro_settings` / `set_child_pomodoro_alert_music` RPC | 已执行 `20260914_alarm_background_music_storage.sql` 与 `20260914_alarm_family_background_music.sql`；已在目标环境执行并通过真机联调 |
+| `sql/20261221_pomodoro_alert_music_verify.sql` | 单事务内验证家长读写/清空、`task` 绑定孩子只读、无效曲目拦截与匿名拒绝，末尾 `ROLLBACK` | 已执行 `20261221_pomodoro_alert_music.sql` 且库中存在同家庭家长与已绑定 `task` 孩子账号 |
 
 ## AI 必须遵守的规则
 
@@ -106,6 +108,7 @@
 - 家长端商品链接扩展迁移 `sql/20261218_reward_product_links.sql` 与验证脚本 `sql/20261218_reward_product_links_verify.sql` 已由用户在目标 Supabase SQL Editor 执行通过（均返回 `Success. No rows returned`）。两列均为可空加法迁移，向后兼容既有手动奖励。
 - 家长端奖励软删除迁移 `sql/20261218_reward_soft_delete.sql` 已由用户在目标 Supabase 部署并完成家长端真机联调（家长删除后星星银行不可再兑换，待使用记录的撤销退星与使用均正常）。`rewards` 表保留主键行、禁用物理 `DELETE`，通过 `deleted_at`、`rewards_deleted_state_valid` 与 `delete_reward(uuid)` 保证外键与历史流水完整。
 - 兑换记录图片快照迁移 `sql/20261218_redemption_image_snapshot.sql` 已由用户在目标 Supabase 执行并完成家长端真机测试。`reward_redemptions.image_path_snapshot` 记录兑换瞬间主图并回填历史未删图记录，`can_delete_reward_image` 与 `delete_reward` 自动保护仍被兑换快照引用的存储桶图片，供后续 `:kid-reward-app` 兑换袋展示。
+- 番茄钟提醒音乐迁移 `sql/20261221_pomodoro_alert_music.sql` 已在目标 Supabase 执行并完成家长端手机与任务端平板真机验收。扩展背景音乐读取函数放行已绑定 `type = 'task'` 设备，并通过 `child_pomodoro_settings` 与受控 RPC 维护孩子级提醒音乐（`NULL` 为系统默认铃声）。
 - 已执行初版求助表脚本的环境，先执行 `sql/20260801_literacy_help_content.sql`，再依次执行两个 `20260802` 认字迁移、`sql/20260804_literacy_learning_items.sql`、`sql/20260804_recognized_characters.sql`、`sql/20260805_literacy_help_request_sources.sql`、`sql/20260806_literacy_help_request_clicked_character.sql` 和 `sql/20260806_literacy_tts_assets.sql`；完成后不要再执行旧评测或旧建表脚本。
 
 ## 后续迁移规范

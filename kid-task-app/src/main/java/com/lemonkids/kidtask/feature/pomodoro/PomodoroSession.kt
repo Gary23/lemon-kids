@@ -61,6 +61,13 @@ data class LocalPomodoroCompletion(
 )
 
 @Serializable
+data class PomodoroAlertMusicPref(
+    val musicId: String? = null,
+    val musicName: String? = null,
+    val cachedFileName: String? = null
+)
+
+@Serializable
 data class PomodoroStoredData(
     val settings: PomodoroSettings = PomodoroSettings(),
     /**
@@ -71,7 +78,8 @@ data class PomodoroStoredData(
     val session: PomodoroSession? = null,
     val completions: List<LocalPomodoroCompletion> = emptyList(),
     val cachedCounts: Map<String, Int> = emptyMap(),
-    val countsFetchedAtMillis: Long = 0L
+    val countsFetchedAtMillis: Long = 0L,
+    val alertMusicPref: PomodoroAlertMusicPref? = null
 )
 
 /**

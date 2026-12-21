@@ -9,6 +9,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.File
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -26,7 +27,14 @@ class PomodoroAlertPlayer @Inject constructor(
     private var vibrator: Vibrator? = null
     private var ringing = false
 
+    @Volatile
+    private var customAudioFile: File? = null
+
     val isRinging: Boolean get() = ringing
+
+    fun setCustomAudioFile(file: File?) {
+        customAudioFile = file
+    }
 
     @Synchronized
     fun start() {
@@ -45,11 +53,49 @@ class PomodoroAlertPlayer @Inject constructor(
 
     private fun startSound() {
         stopSound()
+        val customFile = customAudioFile
+        if (PomodoroAlertAudioPolicy.isPlayableCustomFile(customFile) && customFile != null) {
+            val customPlayer = tryStartCustomSound(customFile)
+            if (customPlayer != null) {
+                player = customPlayer
+                return
+            }
+            stopSound()
+        }
+        startDefaultSound()
+    }
+
+    private fun tryStartCustomSound(file: File): MediaPlayer? {
+        var media: MediaPlayer? = null
+        return try {
+            MediaPlayer().apply {
+                media = this
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                )
+                setDataSource(file.absolutePath)
+                isLooping = true
+                prepare()
+                start()
+            }
+        } catch (error: Exception) {
+            Log.w(TAG, "无法播放自定义番茄提醒音乐，回退系统默认铃声", error)
+            media?.let { runCatching { it.release() } }
+            null
+        }
+    }
+
+    private fun startDefaultSound() {
         val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
             ?: return
+        var media: MediaPlayer? = null
         player = runCatching {
             MediaPlayer().apply {
+                media = this
                 setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_ALARM)
@@ -61,7 +107,10 @@ class PomodoroAlertPlayer @Inject constructor(
                 prepare()
                 start()
             }
-        }.onFailure { Log.w(TAG, "无法播放番茄提醒铃声", it) }.getOrNull()
+        }.onFailure {
+            Log.w(TAG, "无法播放番茄提醒铃声", it)
+            media?.let { m -> runCatching { m.release() } }
+        }.getOrNull()
     }
 
     private fun stopSound() {
@@ -94,5 +143,23 @@ class PomodoroAlertPlayer @Inject constructor(
     private companion object {
         const val TAG = "PomodoroAlert"
         val VIBRATION_PATTERN = longArrayOf(0, 500, 350)
+    }
+}
+
+/** 提醒音频路由与回退策略，纯逻辑便于 JVM 单元测试验证。 */
+internal object PomodoroAlertAudioPolicy {
+    enum class SoundSource { CUSTOM_FILE, SYSTEM_DEFAULT }
+
+    fun isPlayableCustomFile(file: File?): Boolean =
+        file != null && file.isFile && file.canRead() && file.length() > 0L
+
+    fun selectSoundSource(
+        customFile: File?,
+        customPlaybackSucceeded: (File) -> Boolean
+    ): SoundSource {
+        if (isPlayableCustomFile(customFile) && customFile != null && customPlaybackSucceeded(customFile)) {
+            return SoundSource.CUSTOM_FILE
+        }
+        return SoundSource.SYSTEM_DEFAULT
     }
 }

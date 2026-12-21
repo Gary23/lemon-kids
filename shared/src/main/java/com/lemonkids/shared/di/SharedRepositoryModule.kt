@@ -15,6 +15,7 @@ import com.lemonkids.shared.repository.ChildLiteracyCharacterRepository
 import com.lemonkids.shared.repository.RecognizedCharacterRepository
 import com.lemonkids.shared.repository.RewardRepository
 import com.lemonkids.shared.repository.PomodoroRepository
+import com.lemonkids.shared.repository.PomodoroSettingsRepository
 import com.lemonkids.shared.repository.RemoteAlarmRepository
 import com.lemonkids.shared.repository.TaskRepository
 import com.lemonkids.shared.repository.TaskTemplateRepository
@@ -30,6 +31,7 @@ import com.lemonkids.shared.repository.impl.SupabaseLiteracySettingsRepository
 import com.lemonkids.shared.repository.impl.SupabaseChildLiteracyCharacterRepository
 import com.lemonkids.shared.repository.impl.SupabaseRecognizedCharacterRepository
 import com.lemonkids.shared.repository.impl.SupabasePomodoroRepository
+import com.lemonkids.shared.repository.impl.SupabasePomodoroSettingsRepository
 import com.lemonkids.shared.repository.impl.SupabaseRewardRepository
 import com.lemonkids.shared.repository.impl.SupabaseRemoteAlarmRepository
 import com.lemonkids.shared.repository.impl.SupabaseTaskRepository
@@ -94,4 +96,7 @@ abstract class SharedRepositoryModule {
 
     @Binds
     abstract fun bindPomodoroRepository(impl: SupabasePomodoroRepository): PomodoroRepository
+
+    @Binds
+    abstract fun bindPomodoroSettingsRepository(impl: SupabasePomodoroSettingsRepository): PomodoroSettingsRepository
 }

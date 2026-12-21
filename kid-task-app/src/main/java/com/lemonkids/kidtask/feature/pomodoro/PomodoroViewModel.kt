@@ -42,6 +42,7 @@ class PomodoroViewModel @Inject constructor(
                     // counts/uploads and wake task observers after the recovery dialog succeeds.
                     if (authRepository.currentUserId != null) {
                         manager.refreshCounts()
+                        manager.refreshAlertMusic()
                         taskRepository.refreshTasks()
                         rewardRepository.requestPointsRefresh()
                     }
@@ -61,7 +62,12 @@ class PomodoroViewModel @Inject constructor(
         manager.setDurations(focusMinutes, breakMinutes)
     fun applySettingsAndMode(focusMinutes: Int, breakMinutes: Int, isBreakMode: Boolean) =
         manager.applySettingsAndMode(focusMinutes, breakMinutes, isBreakMode)
-    fun refreshCounts() = manager.refreshCounts()
+    fun refreshCounts() {
+        manager.refreshCounts()
+        manager.refreshAlertMusic()
+    }
+
+    fun refreshAlertMusic() = manager.refreshAlertMusic()
 
     override fun onCleared() {
         // 番茄钟界面结束时，运行中的计时随内存对象一起释放；不涉及任何持久记录。

@@ -286,6 +286,8 @@ fun PomodoroSidePanel(
             initialFocus = state.focusMinutes,
             initialBreak = state.breakMinutes,
             initialBreakMode = isBreakMode,
+            alertMusicName = state.alertMusicName,
+            alertMusicCacheReady = state.alertMusicCacheReady,
             onDismiss = { showSettings = false },
             onConfirm = { focus, rest, breakMode ->
                 showSettings = false
@@ -628,6 +630,8 @@ private fun PomodoroSettingsModal(
     initialFocus: Int,
     initialBreak: Int,
     initialBreakMode: Boolean,
+    alertMusicName: String?,
+    alertMusicCacheReady: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (focusMinutes: Int, breakMinutes: Int, isBreakMode: Boolean) -> Unit
 ) {
@@ -730,12 +734,65 @@ private fun PomodoroSettingsModal(
                     }
                 }
 
+                // 提醒音乐（只读展示）
+                PomodoroAlertMusicInfoRow(
+                    alertMusicName = alertMusicName,
+                    alertMusicCacheReady = alertMusicCacheReady
+                )
+
                 PomodoroPrimaryPillButton(
                     label = "确定并应用",
                     isRunning = false,
                     onClick = { onConfirm(draftFocus, draftBreak, draftBreakMode) }
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun PomodoroAlertMusicInfoRow(
+    alertMusicName: String?,
+    alertMusicCacheReady: Boolean
+) {
+    val cleanName = alertMusicName?.trim()?.takeIf { it.isNotEmpty() }
+    val titleText = if (cleanName == null) {
+        "🔔 提醒音乐：系统默认铃声"
+    } else {
+        "🔔 提醒音乐：《$cleanName》（家长端设定）"
+    }
+    val statusText = when {
+        cleanName == null -> "默认闹钟提示音"
+        alertMusicCacheReady -> "已离线缓存"
+        else -> "正在同步，暂用默认铃声"
+    }
+    val statusColor = when {
+        cleanName != null && alertMusicCacheReady -> FreshMintShadow
+        cleanName != null -> Color(0xFFD97706)
+        else -> SlateMuted
+    }
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(10.dp),
+        color = Color(0xFFF8FAFC),
+        border = BorderStroke(1.dp, Color(0xFFE8EEF5))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = titleText,
+                color = SlateInk,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Text(
+                text = statusText,
+                color = statusColor,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }
