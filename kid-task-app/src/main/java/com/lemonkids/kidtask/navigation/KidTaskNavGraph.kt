@@ -296,6 +296,11 @@ fun KidTaskMainScreen(
                 userName = authState.currentUser?.name.orEmpty(),
                 hasUser = authState.currentUser != null,
                 avatarUrl = authState.currentUser?.avatarUrl,
+                isRefreshing = homeState.isManualRefreshing,
+                onRefreshClick = {
+                    homeViewModel.refreshManually()
+                    pomodoroActions.onRefresh()
+                },
                 onSelectTab = onSelect,
                 onPointsPillPositioned = { center -> fxController.pointsPillCenterInRoot = center },
                 onPlanClick = { navController.navigate("plan") { launchSingleTop = true } },
