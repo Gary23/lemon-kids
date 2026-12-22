@@ -85,7 +85,7 @@ internal fun HomeTaskCard(
     onUndo: (String) -> Unit,
     actionsEnabled: Boolean = true,
     onActionFx: (taskId: String, completing: Boolean, centerInRoot: Offset) -> Unit = { _, _, _ -> },
-    minHeight: Dp = 74.dp,
+    minHeight: Dp = 90.dp,
     modifier: Modifier = Modifier
 ) {
     val cardBg by animateColorAsState(
@@ -139,7 +139,7 @@ internal fun HomeTaskCard(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 11.dp, vertical = 9.dp),
+                    .padding(horizontal = 11.dp, vertical = 7.dp),
                 horizontalArrangement = Arrangement.spacedBy(9.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -200,7 +200,7 @@ internal fun HomeTaskCard(
                         }
                     }
 
-                    // 第二行：左侧长备注（最多 2 行）或已完成积分提示，右下角操作按钮
+                    // 第二行：左侧长备注（最多 3 行）或已完成积分提示，右下角操作按钮
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.Bottom,
@@ -221,9 +221,9 @@ internal fun HomeTaskCard(
                                 else -> SlateMuted
                             },
                             fontSize = 11.5.sp,
-                            lineHeight = 15.5.sp,
+                            lineHeight = 14.5.sp,
                             fontWeight = if (isDone) FontWeight.Bold else FontWeight.Normal,
-                            maxLines = if (isDone) 1 else 2,
+                            maxLines = if (isDone) 1 else 3,
                             overflow = TextOverflow.Ellipsis
                         )
 
@@ -332,15 +332,15 @@ private fun SpeakPulseButton(
         label = "图标微律动"
     )
 
-    // 外层使用 34.dp 无裁剪容器，避免外扩声波光环与弹性缩放被裁剪
+    // 外层使用 28.dp 无裁剪容器，兼顾声波光环留白与标题下方紧凑间距
     Box(
-        modifier = Modifier.size(34.dp),
+        modifier = Modifier.size(28.dp),
         contentAlignment = Alignment.Center
     ) {
         if (isPlaying) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val baseRadius = 11.dp.toPx()
-                val spread = 5.5.dp.toPx()
+                val baseRadius = 10.dp.toPx()
+                val spread = 4.dp.toPx()
                 val ring1 = wavePhase
                 val ring2 = (wavePhase + 0.5f) % 1f
                 listOf(ring1, ring2).forEach { progress ->

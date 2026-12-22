@@ -201,7 +201,7 @@ fun PendingTaskCard(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MutedGray,
-                        maxLines = if (isCompact) 1 else 2,
+                        maxLines = if (isCompact) 1 else 3,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
