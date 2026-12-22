@@ -134,19 +134,14 @@ fun HomeDashboard(
                                 .fillMaxWidth()
                         ) {
                             val verticalGap = 8.dp
-                            val fitsOneScreen = orderedTasks.size <= 10
-                            val cardHeight = if (fitsOneScreen) {
-                                ((maxHeight - verticalGap * 4) / 5f).coerceIn(68.dp, 124.dp)
-                            } else {
-                                80.dp
-                            }
+                            val cardHeight = ((maxHeight - verticalGap * 4) / 5f).coerceIn(90.dp, 124.dp)
 
                             LazyVerticalGrid(
                                 columns = GridCells.Fixed(2),
                                 modifier = Modifier.fillMaxSize(),
                                 verticalArrangement = Arrangement.spacedBy(verticalGap),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                userScrollEnabled = !fitsOneScreen || maxHeight < 372.dp
+                                userScrollEnabled = true
                             ) {
                                 items(
                                     items = orderedTasks,

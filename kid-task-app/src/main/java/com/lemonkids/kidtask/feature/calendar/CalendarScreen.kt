@@ -421,7 +421,7 @@ private fun LazyListScope.calendarTaskItems(
             onUndo = onUndo,
             actionsEnabled = task.id !in syncingTaskIds,
             onActionFx = onActionFx,
-            minHeight = 80.dp,
+            minHeight = 96.dp,
             modifier = Modifier.animateItem(
                 placementSpec = spring(
                     stiffness = Spring.StiffnessMediumLow,
