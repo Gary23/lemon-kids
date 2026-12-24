@@ -58,7 +58,11 @@ data class TaskUiItem(
     val rewardPoints: Int,
     val penaltyPoints: Int,
     /** 分类任务包来源，用于首页在改名或重排后保持同一分类的视觉标识。 */
-    val sourceCategoryId: String? = null
+    val sourceCategoryId: String? = null,
+    /** 同孩子当日任务展示顺序（从 0 开始升序）；旧数据默认 0。 */
+    val sortOrder: Int = 0,
+    /** 稳定二级兜底键：同序值/未排序时按创建时间升序。 */
+    val createdAt: String = ""
 )
 
 /** 任务卡片密度：首页使用标准尺寸，日历列表使用紧凑尺寸。 */

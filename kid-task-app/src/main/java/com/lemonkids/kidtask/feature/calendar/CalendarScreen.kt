@@ -90,7 +90,7 @@ fun CalendarScreen(
     }
     val playingTaskId by ttsManager.speakingTaskId.collectAsStateWithLifecycle()
 
-    val selectedTasks = sortCalendarTasks(uiState.tasksByDate[uiState.selectedDate].orEmpty())
+    val selectedTasks = uiState.tasksByDate[uiState.selectedDate].orEmpty()
     val categoryAppearances = assignTaskCategoryAppearances(selectedTasks.map { task ->
         task.sourceCategoryId ?: task.category
     })

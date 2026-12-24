@@ -45,9 +45,13 @@ data class TasksUiState(
     val categoryTaskTemplates: List<CategoryTaskTemplate> = emptyList(),
     val sourceLoading: Boolean = true,
     val sourceLoadError: String? = null,
-    val expandedCategories: Set<String> = emptySet(),
     val isManageMode: Boolean = false,
-    val selectedTaskIds: Set<String> = emptySet()
+    val selectedTaskIds: Set<String> = emptySet(),
+    val isSortMode: Boolean = false,
+    val isSubmittingSort: Boolean = false,
+    val sortBaselineIdsByChild: Map<String, List<String>> = emptyMap(),
+    val sortDraftIdsByChild: Map<String, List<String>> = emptyMap(),
+    val sortErrorMessage: String? = null
 )
 
 enum class ViewMode { LIST, CALENDAR }
@@ -66,7 +70,9 @@ data class TaskUiItem(
     val dueTime: String? = null,
     val childId: String = "",
     val childName: String = "",
-    val categoryName: String = ""
+    val categoryName: String = "",
+    val sortOrder: Int = 0,
+    val createdAt: String = ""
 )
 
 data class TaskEditData(
@@ -242,7 +248,7 @@ class TasksViewModel @Inject constructor(
             _uiState.value = _uiState.value.copy(
                 isLoading = false,
                 errorMessage = null,
-                tasks = tasks.map { it.toUiItem(getChildName(it.childId)) }
+                tasks = sortTasksForDisplay(tasks.map { it.toUiItem(getChildName(it.childId)) })
             )
         }
     }
@@ -257,8 +263,15 @@ class TasksViewModel @Inject constructor(
     }
 
     fun toggleViewMode() {
+        if (_uiState.value.isSubmittingSort) return
         val next = if (_uiState.value.viewMode == ViewMode.LIST) ViewMode.CALENDAR else ViewMode.LIST
-        _uiState.value = _uiState.value.copy(viewMode = next)
+        _uiState.value = _uiState.value.copy(
+            viewMode = next,
+            isSortMode = false,
+            sortBaselineIdsByChild = emptyMap(),
+            sortDraftIdsByChild = emptyMap(),
+            sortErrorMessage = null
+        )
         if (next == ViewMode.CALENDAR) {
             loadMonthTasks()
         }
@@ -300,7 +313,7 @@ class TasksViewModel @Inject constructor(
         val tasks = _uiState.value.monthTasks[date] ?: emptyList()
         _uiState.value = _uiState.value.copy(
             selectedDate = date,
-            selectedDateTasks = tasks.map { it.toUiItem(getChildName(it.childId)) }
+            selectedDateTasks = sortTasksForDisplay(tasks.map { it.toUiItem(getChildName(it.childId)) })
         )
     }
 
@@ -417,7 +430,7 @@ class TasksViewModel @Inject constructor(
                     val current = _uiState.value
                     val updatedTasks = (current.tasks + createdTasks.map { it.toUiItem(getChildName(it.childId)) })
                         .distinctBy { it.id }
-                        .sortedWith(compareBy<TaskUiItem> { it.childName }.thenBy { it.dueDate })
+                        .sortedWith(compareBy<TaskUiItem> { it.childName }.thenBy { it.dueDate }.then(TaskDisplayOrderComparator))
                     _uiState.value = current.copy(isLoading = false, tasks = updatedTasks)
                 }
                 onDone()
@@ -572,6 +585,7 @@ class TasksViewModel @Inject constructor(
     }
 
     fun toggleManageMode() {
+        if (_uiState.value.isSortMode || _uiState.value.isSubmittingSort) return
         _uiState.value = _uiState.value.copy(
             isManageMode = !_uiState.value.isManageMode,
             selectedTaskIds = emptySet()
@@ -592,22 +606,148 @@ class TasksViewModel @Inject constructor(
         deleteTasks(ids)
     }
 
-    /** 点击分类标题切换展开/折叠 */
-    fun toggleCategoryExpand(categoryName: String) {
-        val current = _uiState.value.expandedCategories.toMutableSet()
-        if (current.contains(categoryName)) current.remove(categoryName)
-        else current.add(categoryName)
-        _uiState.value = _uiState.value.copy(expandedCategories = current)
+    /** 进入首页排序模式：记录当日各孩子基线顺序并与管理模式互斥。 */
+    fun enterSortMode(todayDate: String) {
+        val state = _uiState.value
+        if (state.isSortMode || state.isSubmittingSort || state.viewMode != ViewMode.LIST) return
+        val baseline = buildSortDraft(state.tasks, todayDate)
+        if (baseline.values.none { it.size >= 2 }) return
+        _uiState.value = state.copy(
+            isManageMode = false,
+            selectedTaskIds = emptySet(),
+            isSortMode = true,
+            isSubmittingSort = false,
+            sortBaselineIdsByChild = baseline,
+            sortDraftIdsByChild = baseline,
+            sortErrorMessage = null
+        )
     }
 
-    /** 全部展开或全部折叠；键中包含孩子 ID，避免同名分类互相影响。 */
-    fun toggleCollapseAll(categoryKeys: Set<String>) {
-        val allExpanded = categoryKeys.isNotEmpty() && categoryKeys.all {
-            _uiState.value.expandedCategories.contains(it)
-        }
-        _uiState.value = _uiState.value.copy(
-            expandedCategories = if (allExpanded) emptySet() else categoryKeys
+    /** 在同一孩子草稿列表内移动任务位置。 */
+    fun moveDraftTask(childId: String, fromIndex: Int, toIndex: Int) {
+        val state = _uiState.value
+        if (!state.isSortMode || state.isSubmittingSort) return
+        val current = state.sortDraftIdsByChild[childId] ?: return
+        val updated = moveItem(current, fromIndex, toIndex)
+        if (updated == current) return
+        _uiState.value = state.copy(
+            sortDraftIdsByChild = state.sortDraftIdsByChild + (childId to updated),
+            sortErrorMessage = null
         )
+    }
+
+    /** 以完整有序 ID 列表更新单个孩子的排序草稿（集合必须一致）。 */
+    fun setDraftOrder(childId: String, orderedIds: List<String>) {
+        val state = _uiState.value
+        if (!state.isSortMode || state.isSubmittingSort) return
+        val current = state.sortDraftIdsByChild[childId] ?: return
+        if (orderedIds.size != current.size || orderedIds.toSet() != current.toSet()) return
+        if (orderedIds == current) return
+        _uiState.value = state.copy(
+            sortDraftIdsByChild = state.sortDraftIdsByChild + (childId to orderedIds),
+            sortErrorMessage = null
+        )
+    }
+
+    /** 取消排序并丢弃草稿，恢复进入排序前顺序，不发起网络写入。 */
+    fun cancelSortMode() {
+        if (_uiState.value.isSubmittingSort) return
+        _uiState.value = _uiState.value.copy(
+            isSortMode = false,
+            sortBaselineIdsByChild = emptyMap(),
+            sortDraftIdsByChild = emptyMap(),
+            sortErrorMessage = null
+        )
+    }
+
+    fun dismissSortError() {
+        _uiState.value = _uiState.value.copy(sortErrorMessage = null)
+    }
+
+    /** 提交排序变更：仅对顺序发生变化的孩子串行调用 reorderTasks RPC。 */
+    fun submitSortOrder(todayDate: String) {
+        val state = _uiState.value
+        if (!state.isSortMode || state.isSubmittingSort) return
+        val changed = changedChildOrders(state.sortBaselineIdsByChild, state.sortDraftIdsByChild)
+        if (changed.isEmpty()) {
+            cancelSortMode()
+            return
+        }
+
+        _uiState.value = state.copy(isSubmittingSort = true, sortErrorMessage = null)
+        viewModelScope.launch {
+            val succeededOrders = mutableMapOf<String, List<String>>()
+            val failureMessages = mutableListOf<String>()
+            var hasConflict = false
+
+            for ((childId, orderedIds) in changed) {
+                val childLabel = getChildName(childId).ifBlank { "孩子" }
+                taskRepository.reorderTasks(childId, todayDate, orderedIds).fold(
+                    onSuccess = { succeededOrders[childId] = orderedIds },
+                    onFailure = { error ->
+                        val (friendly, isConflict) = formatSortSubmitError(error.message)
+                        if (isConflict) hasConflict = true
+                        val detail = if (changed.size > 1) "$childLabel：$friendly" else friendly
+                        failureMessages.add(detail)
+                    }
+                )
+            }
+
+            // 对已成功提交的孩子乐观同步本地 sortOrder，避免刷新完成前画面跳回旧顺序。
+            val updatedTasks = if (succeededOrders.isEmpty()) {
+                _uiState.value.tasks
+            } else {
+                val rankMap = buildMap<Pair<String, String>, Int> {
+                    succeededOrders.forEach { (childId, ids) ->
+                        ids.forEachIndexed { index, taskId -> put(childId to taskId, index) }
+                    }
+                }
+                sortTasksForDisplay(
+                    _uiState.value.tasks.map { task ->
+                        if (task.dueDate != todayDate) task
+                        else rankMap[task.childId to task.id]?.let { task.copy(sortOrder = it) } ?: task
+                    }
+                )
+            }
+
+            if (failureMessages.isEmpty()) {
+                _uiState.value = _uiState.value.copy(
+                    tasks = updatedTasks,
+                    isSortMode = false,
+                    isSubmittingSort = false,
+                    sortBaselineIdsByChild = emptyMap(),
+                    sortDraftIdsByChild = emptyMap(),
+                    sortErrorMessage = null
+                )
+            } else {
+                val summary = buildString {
+                    if (succeededOrders.isNotEmpty()) {
+                        val savedNames = succeededOrders.keys.joinToString("、") { getChildName(it).ifBlank { "孩子" } }
+                        append("${savedNames}已保存；")
+                    }
+                    append(failureMessages.joinToString("；"))
+                }
+                if (hasConflict) {
+                    // 并发冲突说明服务端列表集合已变，退出旧草稿并触发刷新以获取权威列表。
+                    _uiState.value = _uiState.value.copy(
+                        tasks = updatedTasks,
+                        isSortMode = false,
+                        isSubmittingSort = false,
+                        sortBaselineIdsByChild = emptyMap(),
+                        sortDraftIdsByChild = emptyMap(),
+                        sortErrorMessage = summary
+                    )
+                    taskRepository.refreshTasks()
+                } else {
+                    _uiState.value = _uiState.value.copy(
+                        tasks = updatedTasks,
+                        isSubmittingSort = false,
+                        sortBaselineIdsByChild = _uiState.value.sortBaselineIdsByChild + succeededOrders,
+                        sortErrorMessage = summary
+                    )
+                }
+            }
+        }
     }
 
     private fun getChildName(childId: String) =
@@ -618,7 +758,7 @@ class TasksViewModel @Inject constructor(
         val date = _uiState.value.selectedDate
         val tasks = _uiState.value.monthTasks[date] ?: emptyList()
         _uiState.value = _uiState.value.copy(
-            selectedDateTasks = tasks.map { it.toUiItem(getChildName(it.childId)) }
+            selectedDateTasks = sortTasksForDisplay(tasks.map { it.toUiItem(getChildName(it.childId)) })
         )
     }
 
@@ -628,7 +768,9 @@ class TasksViewModel @Inject constructor(
         rewardPoints = rewardPoints, penaltyPoints = penaltyPoints,
         dueDate = dueDate, dueTime = dueTime,
         childId = childId, childName = childName,
-        categoryName = category
+        categoryName = category,
+        sortOrder = sortOrder,
+        createdAt = createdAt
     )
 
 }

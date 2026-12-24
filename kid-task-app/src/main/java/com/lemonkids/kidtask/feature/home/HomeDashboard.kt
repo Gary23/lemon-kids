@@ -106,7 +106,7 @@ fun HomeDashboard(
                         CategoriesLoadFailedBanner(onRetry = onRetryCategories)
                     }
 
-                    val layout = buildHomeTaskLayout(state.todayTasks, state.categories.map { it.name }, null)
+                    val layout = buildHomeTaskLayout(state.todayTasks)
                     val orderedTasks = layout.pending + layout.completed
                     val totalEarnedPoints = state.todayTasks.sumOf { it.rewardPoints }
 
