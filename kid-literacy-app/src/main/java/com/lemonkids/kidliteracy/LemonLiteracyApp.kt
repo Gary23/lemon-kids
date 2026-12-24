@@ -162,11 +162,15 @@ import com.lemonkids.kidliteracy.feature.pending.PhoneticAsset
 import com.lemonkids.kidliteracy.feature.home.LiteracyHomeViewModel
 import com.lemonkids.kidliteracy.feature.home.LiteracyCharacterGroup
 import com.lemonkids.kidliteracy.feature.home.DailyLiteracyTaskSnapshotStore
+import com.lemonkids.kidliteracy.feature.home.DailyMissionCelebrationTracker
+import com.lemonkids.kidliteracy.feature.home.evaluateDailyMissionCompletion
 import com.lemonkids.kidliteracy.feature.home.homeHeading
 import com.lemonkids.kidliteracy.feature.home.homeDateLabel
+import com.lemonkids.kidliteracy.feature.home.isPendingPracticeComplete
 import com.lemonkids.kidliteracy.feature.home.isRecognizedPracticeComplete
 import com.lemonkids.kidliteracy.feature.home.pendingPracticeTargets
 import com.lemonkids.kidliteracy.feature.home.practiceTargetsForSync
+import com.lemonkids.kidliteracy.feature.home.sampleZootopiaVictorySnapshot
 import com.lemonkids.kidliteracy.feature.recognized.RecognizedCharactersViewModel
 import com.lemonkids.kidliteracy.feature.recognized.RecognizedDateSelector
 import com.lemonkids.kidliteracy.feature.recognized.chinaTodayDate
@@ -289,10 +293,28 @@ private const val EXTRA_READING_CLICKED_CHARACTER = "reading_clicked_character"
 private const val EXTRA_READING_CHARACTER_INDEX = "reading_character_index"
 
 @Composable
-fun LemonLiteracyApp(authViewModel: AuthViewModel = hiltViewModel()) {
+fun LemonLiteracyApp(
+    authViewModel: AuthViewModel = hiltViewModel(),
+    previewVictoryRequestNonce: Int = 0
+) {
     val authState by authViewModel.uiState.collectAsState()
     val context = LocalContext.current
     val deviceId = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID)
+    var showDebugPreviewVictory by remember { mutableStateOf(previewVictoryRequestNonce > 0) }
+    LaunchedEffect(previewVictoryRequestNonce) {
+        if (previewVictoryRequestNonce > 0) {
+            showDebugPreviewVictory = true
+        }
+    }
+
+    if (showDebugPreviewVictory) {
+        ZootopiaVictoryCelebrationOverlay(
+            childName = authState.currentUser?.name.orEmpty().ifBlank { "乐乐" },
+            snapshot = remember { sampleZootopiaVictorySnapshot() },
+            onGoHome = { showDebugPreviewVictory = false },
+            onStayHere = { showDebugPreviewVictory = false }
+        )
+    }
 
     if (!authState.isFirstCheckComplete) {
         BindingLoadingScreen()
@@ -461,7 +483,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
             homeState.groups.any { literacyCharacterId in it.completedCharacterIds }
 
     fun completeCharacterIfReady(character: ChildLiteracyCharacter) {
-        if (!character.isPracticeComplete(practiceProgress) ||
+        if (!character.isPendingPracticeComplete(practiceProgress) ||
             isTaskCharacterCompleted(character.id) ||
             character.id in completingTaskCharacterIds
         ) return
@@ -743,6 +765,55 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
     val libraryState by libraryViewModel.uiState.collectAsState()
     LaunchedEffect(userId) { libraryViewModel.load(userId) }
 
+    val missionSnapshot = remember(homeState.groups, practiceProgress, completedTaskCharacterIds) {
+        evaluateDailyMissionCompletion(
+            groups = homeState.groups,
+            practiceProgress = practiceProgress,
+            isTaskCharacterCompleted = ::isTaskCharacterCompleted
+        )
+    }
+    val celebrationTracker = remember(userId) { DailyMissionCelebrationTracker() }
+    var showVictoryCelebration by remember(userId) { mutableStateOf(false) }
+    var pendingAutoVictory by remember(userId) { mutableStateOf(false) }
+
+    fun openVictoryCelebration() {
+        literacyAudioPlayer.stop()
+        tts.stop()
+        pendingSpeech = null
+        pendingAutoListenCharacterId = null
+        if (readingEvalMode == "legacy_soe") {
+            selectedStudyCharacter = null
+        }
+        celebrationTracker.markCelebrated(missionSnapshot.missionKey)
+        pendingAutoVictory = false
+        showVictoryCelebration = true
+    }
+
+    LaunchedEffect(missionSnapshot) {
+        if (celebrationTracker.observe(missionSnapshot)) {
+            pendingAutoVictory = true
+        } else if (!missionSnapshot.isAllCompleted) {
+            pendingAutoVictory = false
+        }
+    }
+
+    LaunchedEffect(pendingAutoVictory, page, readingEvalMode, recordingTarget) {
+        if (!pendingAutoVictory || !missionSnapshot.isAllCompleted) return@LaunchedEffect
+        if (page == Page.STUDY && readingEvalMode != "legacy_soe") {
+            // 优先等待 FocusedReadingStagePanel 播放完最后一字的警徽庆祝并回调 onCharacterAllDone；
+            // 若该次通关来自跨设备同步或静默刷新而未触发舞台回调，则在 2.8 秒后兜底弹出胜利庆典。
+            kotlinx.coroutines.delay(2_800L)
+            if (pendingAutoVictory && missionSnapshot.isAllCompleted && celebrationTracker.consumePendingCelebration()) {
+                openVictoryCelebration()
+            }
+        } else if (recordingTarget == null) {
+            kotlinx.coroutines.delay(420L)
+            if (pendingAutoVictory && missionSnapshot.isAllCompleted && celebrationTracker.consumePendingCelebration()) {
+                openVictoryCelebration()
+            }
+        }
+    }
+
     fun findNextUncompletedSelection(
         groups: List<LiteracyCharacterGroup>,
         excludeId: String? = null
@@ -755,7 +826,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                 }.map { it.id }.toSet()
             } else {
                 group.learningCharacters.filter {
-                    isTaskCharacterCompleted(it.id) || it.isPracticeComplete(practiceProgress)
+                    isTaskCharacterCompleted(it.id) || it.isPendingPracticeComplete(practiceProgress)
                 }.map { it.id }.toSet()
             }
             val candidate = ids.firstOrNull { it != excludeId && it !in completedIds }
@@ -800,7 +871,8 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                     onLibrary = { page = Page.LIBRARY },
                     onHelped = { page = Page.HELPED },
                     onParentPasses = { page = Page.PARENT_PASSES },
-                    onGenerateLiteracyTasks = { showGenerateLiteracyTasksDialog = true }
+                    onGenerateLiteracyTasks = { showGenerateLiteracyTasksDialog = true },
+                    onReplayVictory = if (missionSnapshot.isAllCompleted) ::openVictoryCelebration else null
                 )
                 Page.STUDY -> {
                     val activeSelection = selectedStudyCharacter ?: findNextUncompletedSelection(homeState.groups)
@@ -843,6 +915,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                             pendingAutoListenCharacterId = null
                             homeViewModel.load(userId)
                         },
+                        onReplayVictory = if (missionSnapshot.isAllCompleted) ::openVictoryCelebration else null,
                         onSelectCharacter = { group, index ->
                             literacyAudioPlayer.stop()
                             tts.stop()
@@ -905,12 +978,26 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                                             }
                                         },
                                         onCharacterAllDone = {
-                                            findNextUncompletedSelection(
+                                            val latestMission = evaluateDailyMissionCompletion(
                                                 groups = homeState.groups,
-                                                excludeId = activeCard.literacyCharacterId
-                                            )?.let { next ->
-                                                pendingAutoListenCharacterId = next.characterId
-                                                selectedStudyCharacter = next
+                                                practiceProgress = practiceProgress,
+                                                isTaskCharacterCompleted = ::isTaskCharacterCompleted
+                                            )
+                                            if (latestMission.isAllCompleted) {
+                                                // 全部任务组都已完整认完：停止自动开麦并触发动物城胜利结算庆典。
+                                                if (celebrationTracker.consumePendingCelebration() || pendingAutoVictory) {
+                                                    openVictoryCelebration()
+                                                } else {
+                                                    pendingAutoListenCharacterId = null
+                                                }
+                                            } else {
+                                                findNextUncompletedSelection(
+                                                    groups = homeState.groups,
+                                                    excludeId = activeCard.literacyCharacterId
+                                                )?.let { next ->
+                                                    pendingAutoListenCharacterId = next.characterId
+                                                    selectedStudyCharacter = next
+                                                }
                                             }
                                         },
                                         onPointRead = { target, character, characterIndex ->
@@ -988,6 +1075,19 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                 )
             }
             if (notice != null) SuccessNotice(notice!!, onDismiss = { notice = null })
+            if (showVictoryCelebration && missionSnapshot.totalCharacters > 0) {
+                ZootopiaVictoryCelebrationOverlay(
+                    childName = childName,
+                    snapshot = missionSnapshot,
+                    onGoHome = {
+                        showVictoryCelebration = false
+                        page = Page.HOME
+                    },
+                    onStayHere = {
+                        showVictoryCelebration = false
+                    }
+                )
+            }
         }
     }
 
@@ -1150,24 +1250,18 @@ internal fun HomeHubScreen(
     onLibrary: () -> Unit,
     onHelped: () -> Unit,
     onParentPasses: () -> Unit,
-    onGenerateLiteracyTasks: () -> Unit
+    onGenerateLiteracyTasks: () -> Unit,
+    onReplayVictory: (() -> Unit)? = null
 ) {
     val scale = LocalGardenLayoutScale.current
-    val totalChars = groups.sumOf { it.characters.size }
-    val completedChars = groups.sumOf { group ->
-        if (group.isKnown) {
-            group.recognizedCharacters.count {
-                it.isRecognizedPracticeComplete(practiceProgress, group.recognizedCharacterRequiredReadings)
-            }
-        } else {
-            group.learningCharacters.count {
-                isTaskCharacterCompleted(it.id) || it.id in group.completedCharacterIds || it.isPracticeComplete(practiceProgress)
-            }
-        }
+    val mission = remember(groups, practiceProgress, isTaskCharacterCompleted) {
+        evaluateDailyMissionCompletion(groups, practiceProgress, isTaskCharacterCompleted)
     }
-    val pendingCharCount = groups.filterNot { it.isKnown }.sumOf { it.characters.size }
+    val totalChars = mission.totalCharacters
+    val completedChars = mission.completedCharacters
+    val pendingCharCount = mission.pendingTotalCount
     val reviewGroupCount = groups.count { it.isKnown }
-    val progressRatio = if (totalChars > 0) (completedChars.toFloat() / totalChars.toFloat()).coerceIn(0f, 1f) else 0f
+    val progressRatio = mission.progressRatio
 
     val duoTransition = rememberInfiniteTransition(label = "hub-duo-float")
     val duoOffsetY by duoTransition.animateFloat(
@@ -1364,6 +1458,8 @@ internal fun HomeHubScreen(
                                 completedChars = completedChars,
                                 totalChars = totalChars,
                                 progressRatio = progressRatio,
+                                isAllCompleted = mission.isAllCompleted,
+                                onReplayVictory = onReplayVictory,
                                 scale = scale
                             )
                             Row(
@@ -1395,6 +1491,8 @@ internal fun HomeHubScreen(
                                     completedChars = completedChars,
                                     totalChars = totalChars,
                                     progressRatio = progressRatio,
+                                    isAllCompleted = mission.isAllCompleted,
+                                    onReplayVictory = onReplayVictory,
                                     scale = scale
                                 )
                             }
@@ -1504,16 +1602,22 @@ private fun HeroMainTextSection(
     completedChars: Int,
     totalChars: Int,
     progressRatio: Float,
+    isAllCompleted: Boolean = false,
+    onReplayVictory: (() -> Unit)? = null,
     scale: Float
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Surface(
             shape = CircleShape,
-            color = Color(0xFF1E5EC9),
+            color = if (isAllCompleted) Color(0xFF1D8C3B) else Color(0xFF1E5EC9),
             shadowElevation = 3.dp
         ) {
             Text(
-                text = "★ ZPD 今日巡逻 · 新字 ${pendingCharCount} 个 · 复习 ${reviewGroupCount} 组",
+                text = if (isAllCompleted) {
+                    "🏆 ZPD 今日巡逻全城结案 · 共 $completedChars 字全通关"
+                } else {
+                    "★ ZPD 今日巡逻 · 新字 ${pendingCharCount} 个 · 复习 ${reviewGroupCount} 组"
+                },
                 color = Color.White,
                 fontSize = 12.sp * scale,
                 fontWeight = FontWeight.ExtraBold,
@@ -1527,7 +1631,7 @@ private fun HeroMainTextSection(
             fontWeight = FontWeight.ExtraBold
         )
         Text(
-            text = "和朱迪、尼克一起闯关，点亮黄金警徽",
+            text = if (isAllCompleted) "太棒啦！朱迪和尼克已为你盖上荣耀结案印章 ✨" else "和朱迪、尼克一起闯关，点亮黄金警徽",
             color = Color(0xFF233F6B),
             fontSize = 15.sp * scale,
             fontWeight = FontWeight.Bold
@@ -1543,7 +1647,7 @@ private fun HeroMainTextSection(
                 Text("今日巡逻进度", color = Color(0xFF36507A), fontSize = 12.sp * scale, fontWeight = FontWeight.Bold)
                 Text(
                     text = if (totalChars > 0) "已完成 $completedChars / $totalChars 字" else "暂无任务",
-                    color = Color(0xFF1665D8),
+                    color = if (isAllCompleted) Color(0xFF167E35) else Color(0xFF1665D8),
                     fontSize = 12.sp * scale,
                     fontWeight = FontWeight.ExtraBold
                 )
@@ -1561,10 +1665,36 @@ private fun HeroMainTextSection(
                         .fillMaxHeight()
                         .fillMaxWidth(progressRatio.coerceAtLeast(if (totalChars > 0) 0.04f else 0f))
                         .background(
-                            Brush.horizontalGradient(listOf(Color(0xFF32A6FF), Color(0xFF1E7BF2), Color(0xFFFFB52E))),
+                            Brush.horizontalGradient(
+                                if (isAllCompleted) {
+                                    listOf(Color(0xFF31B541), Color(0xFFFFC93C), Color(0xFFFF8C24))
+                                } else {
+                                    listOf(Color(0xFF32A6FF), Color(0xFF1E7BF2), Color(0xFFFFB52E))
+                                }
+                            ),
                             CircleShape
                         )
                 )
+            }
+            if (isAllCompleted && onReplayVictory != null) {
+                Surface(
+                    onClick = onReplayVictory,
+                    modifier = Modifier
+                        .padding(top = 4.dp)
+                        .testTag("home-replay-victory-button"),
+                    shape = CircleShape,
+                    color = Color(0xFFFFF4C9),
+                    border = androidx.compose.foundation.BorderStroke(1.8.dp, Color(0xFFF0B429)),
+                    shadowElevation = 0.dp
+                ) {
+                    Text(
+                        text = "🏆 荣耀结案 · 再看庆典动画 ✨",
+                        color = Color(0xFF8C4A00),
+                        fontSize = 12.5.sp * scale,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
             }
         }
     }
@@ -1609,21 +1739,15 @@ internal fun TodayReadingScreen(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onSelectCharacter: (LiteracyCharacterGroup, Int) -> Unit,
-    stageContent: @Composable (Modifier) -> Unit
+    stageContent: @Composable (Modifier) -> Unit,
+    onReplayVictory: (() -> Unit)? = null
 ) {
     val scale = LocalGardenLayoutScale.current
-    val totalChars = groups.sumOf { it.characters.size }
-    val completedChars = groups.sumOf { group ->
-        if (group.isKnown) {
-            group.recognizedCharacters.count {
-                it.isRecognizedPracticeComplete(practiceProgress, group.recognizedCharacterRequiredReadings)
-            }
-        } else {
-            group.learningCharacters.count {
-                isTaskCharacterCompleted(it.id) || it.id in group.completedCharacterIds || it.isPracticeComplete(practiceProgress)
-            }
-        }
+    val mission = remember(groups, practiceProgress, isTaskCharacterCompleted) {
+        evaluateDailyMissionCompletion(groups, practiceProgress, isTaskCharacterCompleted)
     }
+    val totalChars = mission.totalCharacters
+    val completedChars = mission.completedCharacters
 
     BoxWithConstraints(
         modifier = Modifier
@@ -1643,6 +1767,9 @@ internal fun TodayReadingScreen(
                     onBack = onBack,
                     onRefresh = onRefresh
                 )
+                if (mission.isAllCompleted && onReplayVictory != null) {
+                    StudyVictoryReplayBanner(onClick = onReplayVictory)
+                }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1680,6 +1807,9 @@ internal fun TodayReadingScreen(
                         onBack = onBack,
                         onRefresh = onRefresh
                     )
+                    if (mission.isAllCompleted && onReplayVictory != null) {
+                        StudyVictoryReplayBanner(onClick = onReplayVictory)
+                    }
                     if (groups.isEmpty()) {
                         GardenPanel(Modifier.fillMaxWidth()) {
                             Text("暂无识字任务", color = Ink, fontWeight = FontWeight.Bold, fontSize = 14.sp)
@@ -1706,6 +1836,35 @@ internal fun TodayReadingScreen(
             }
         }
         if (isLoading && groups.isEmpty()) RequestLoadingOverlay()
+    }
+}
+
+@Composable
+private fun StudyVictoryReplayBanner(onClick: () -> Unit) {
+    Surface(
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("study-replay-victory-button"),
+        shape = RoundedCornerShape(14.dp),
+        color = Color(0xFFFFF4C9).copy(alpha = 0.94f),
+        border = androidx.compose.foundation.BorderStroke(2.dp, Color(0xFFF2B629)),
+        shadowElevation = 0.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = "🏆 全部认完！回看结案庆典 ✨",
+                color = Color(0xFF8C4A00),
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.ExtraBold
+            )
+        }
     }
 }
 
@@ -2250,10 +2409,7 @@ internal fun learningContent(
     return LearningContent(target, correctReadings, requiredReadings)
 }
 
-private fun ChildLiteracyCharacter.isPracticeComplete(practiceProgress: Map<String, Int>): Boolean =
-    pendingPracticeTargets().all { target ->
-        (practiceProgress[target.practiceProgressKey()] ?: 0) >= target.requiredCorrectReadings()
-    }
+// 已统一抽离至 feature/home/DailyMissionCompletion.kt 中的 isPendingPracticeComplete。
 
 /** 当前卡片中实际会发起腾讯评测的最小朗读单元：一个字、一个词或一个句子。 */
 @Composable
