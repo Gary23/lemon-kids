@@ -4,8 +4,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -29,27 +27,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,19 +50,13 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.zIndex
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.lemonkids.parent.ui.theme.ParentColors
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -107,80 +93,13 @@ fun TasksScreen(
     }
 
     val lazyListState = rememberLazyListState()
-    val coroutineScope = rememberCoroutineScope()
-    val density = LocalDensity.current
-    val spacingPx = remember(density) { with(density) { 8.dp.roundToPx() } }
-    val edgeZonePx = remember(density) { with(density) { 72.dp.toPx() } }
-    val maxEdgeScrollPx = remember(density) { with(density) { 18.dp.toPx() } }
-    val defaultItemHeightPx = remember(density) { with(density) { 92.dp.roundToPx() } }
-
-    var draggingChildId by remember { mutableStateOf<String?>(null) }
-    var draggingTaskId by remember { mutableStateOf<String?>(null) }
-    var dragOffsetY by remember { mutableFloatStateOf(0f) }
-
-    fun clearDragState() {
-        draggingChildId = null
-        draggingTaskId = null
-        dragOffsetY = 0f
-    }
-
-    fun trySwapDraggedItem() {
-        val childId = draggingChildId ?: return
-        val taskId = draggingTaskId ?: return
-        val latestState = viewModel.uiState.value
-        if (!latestState.isSortMode || latestState.isSubmittingSort) return
-        val draftIds = latestState.sortDraftIdsByChild[childId] ?: return
-        val currentIndex = draftIds.indexOf(taskId)
-        if (currentIndex < 0) return
-
-        val visibleByKey = lazyListState.layoutInfo.visibleItemsInfo.associateBy { it.key }
-        val heights = draftIds.map { id -> visibleByKey["task_$id"]?.size ?: defaultItemHeightPx }
-        val swap = computeDragSwap(
-            draggedIndex = currentIndex,
-            dragOffsetY = dragOffsetY,
-            itemHeights = heights,
-            spacingPx = spacingPx
-        ) ?: return
-
-        val anchorIndex = lazyListState.firstVisibleItemIndex
-        val anchorOffset = lazyListState.firstVisibleItemScrollOffset
-        val anchorKey = lazyListState.layoutInfo.visibleItemsInfo.firstOrNull()?.key
-        val needsPinAnchor = anchorKey == "task_$taskId" || anchorKey == "task_${draftIds[swap.newIndex]}"
-
-        viewModel.moveDraftTask(childId, currentIndex, swap.newIndex)
-        dragOffsetY += swap.offsetDelta
-
-        if (needsPinAnchor) {
-            coroutineScope.launch {
-                lazyListState.scrollToItem(anchorIndex, anchorOffset)
-            }
-        }
-    }
-
-    LaunchedEffect(uiState.isSortMode) {
-        if (!uiState.isSortMode) clearDragState()
-    }
-
-    // 拖拽靠近视口上下边缘时自动滚动列表，便于长列表跨屏调序。
-    LaunchedEffect(draggingTaskId) {
-        val activeTaskId = draggingTaskId ?: return@LaunchedEffect
-        while (draggingTaskId == activeTaskId) {
-            val info = lazyListState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "task_$activeTaskId" }
-            val viewportHeight = lazyListState.layoutInfo.viewportSize.height.toFloat()
-            if (info != null && viewportHeight > 0f) {
-                val centerY = info.offset + info.size / 2f + dragOffsetY
-                val delta = computeEdgeScrollDelta(centerY, viewportHeight, edgeZonePx, maxEdgeScrollPx)
-                if (delta != 0f) {
-                    val scrolled = lazyListState.scrollBy(delta)
-                    if (scrolled != 0f) {
-                        dragOffsetY += scrolled
-                        trySwapDraggedItem()
-                    }
-                }
-            }
-            delay(16L)
-        }
-    }
+    val dragSortController = rememberTaskDragSortController(
+        lazyListState = lazyListState,
+        isSortMode = uiState.isSortMode,
+        isSubmittingSort = uiState.isSubmittingSort,
+        sortDraftIdsByChild = uiState.sortDraftIdsByChild,
+        onMoveTask = viewModel::moveDraftTask
+    )
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -277,48 +196,48 @@ fun TasksScreen(
                 )
             }
 
-            when {
-                uiState.viewMode == ViewMode.CALENDAR -> {
-                    CalendarView(
-                        onEditTask = onEditTask,
-                        onDeleteTask = { viewModel.deleteTask(it) },
-                        onCreateTask = { date ->
-                            viewModel.onDateClicked(date)
-                            onCreateTask()
-                        },
-                        viewModel = viewModel
-                    )
-                }
-                todayTasks.isEmpty() && !uiState.isLoading -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(24.dp)
-                        ) {
-                            Text("\uD83C\uDF4B", fontSize = 44.sp)
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                "今天还没有安排任务",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "点击右上角「+ 新建」快速排程，或切换到日历查看其他日期",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                when {
+                    uiState.viewMode == ViewMode.CALENDAR -> {
+                        CalendarView(
+                            onEditTask = onEditTask,
+                            onDeleteTask = { viewModel.deleteTask(it) },
+                            onCreateTask = { date ->
+                                viewModel.onDateClicked(date)
+                                onCreateTask()
+                            },
+                            viewModel = viewModel
+                        )
+                    }
+                    todayTasks.isEmpty() && !uiState.isLoading -> {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(24.dp)
+                            ) {
+                                Text("\uD83C\uDF4B", fontSize = 44.sp)
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    "今天还没有安排任务",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "点击右上角「+ 新建」快速排程，或切换到日历查看其他日期",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
-                }
-                else -> {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(1f)
-                    ) {
+                    else -> {
                         val tasksByChild = filteredTodayTasks.groupBy { it.childId }
                         val childUserOrder = uiState.childUsers.map { it.uid }
                         val orderedChildIds = childUserOrder.filter { it in tasksByChild } +
@@ -473,45 +392,21 @@ fun TasksScreen(
                                 }
 
                                 items(childTasks, key = { "task_${it.id}" }) { task ->
-                                    val isDragging = uiState.isSortMode && draggingTaskId == task.id
-                                    val canDragItem = uiState.isSortMode && !uiState.isSubmittingSort && childTasks.size >= 2
-                                    val handleModifier = if (canDragItem) {
-                                        Modifier.pointerInput(uiState.isSortMode, childId, task.id) {
-                                            detectDragGestures(
-                                                onDragStart = {
-                                                    draggingChildId = childId
-                                                    draggingTaskId = task.id
-                                                    dragOffsetY = 0f
-                                                },
-                                                onDragEnd = { clearDragState() },
-                                                onDragCancel = { clearDragState() },
-                                                onDrag = { change, dragAmount ->
-                                                    change.consume()
-                                                    dragOffsetY += dragAmount.y
-                                                    trySwapDraggedItem()
-                                                }
-                                            )
-                                        }
-                                    } else {
-                                        Modifier
-                                    }
-
                                     TaskListItem(
                                         task = task,
-                                        modifier = Modifier
-                                            .padding(horizontal = 16.dp)
-                                            .zIndex(if (isDragging) 1f else 0f)
-                                            .graphicsLayer {
-                                                translationY = if (isDragging) dragOffsetY else 0f
-                                            },
+                                        modifier = dragSortController.itemModifier(task.id, horizontalPadding = 16.dp),
                                         isManageMode = uiState.isManageMode,
                                         isSelected = uiState.selectedTaskIds.contains(task.id),
                                         isSortMode = uiState.isSortMode,
-                                        isDragging = isDragging,
+                                        isDragging = dragSortController.isDragging(task.id),
                                         onToggleSelect = { viewModel.toggleTaskSelection(task.id) },
                                         onEdit = { onEditTask(task.id) },
                                         onDelete = { viewModel.deleteTask(task.id) },
-                                        dragHandleModifier = handleModifier
+                                        dragHandleModifier = dragSortController.dragHandleModifier(
+                                            childId = childId,
+                                            taskId = task.id,
+                                            childTaskCount = childTasks.size
+                                        )
                                     )
                                 }
                             }
@@ -523,150 +418,26 @@ fun TasksScreen(
                             }
                         }
                     }
-
-                    if (uiState.isSortMode) {
-                        SortActionBar(
-                            isSubmitting = uiState.isSubmittingSort,
-                            onCancel = {
-                                clearDragState()
-                                viewModel.cancelSortMode()
-                            },
-                            onSubmit = {
-                                clearDragState()
-                                viewModel.submitSortOrder(todayString)
-                            }
-                        )
-                    }
                 }
             }
-        }
-    }
-}
 
-@Composable
-private fun SortEntryButton(
-    enabled: Boolean,
-    onClick: () -> Unit
-) {
-    val contentColor = if (enabled) MaterialTheme.colorScheme.onBackground
-    else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = if (enabled) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, ParentColors.CardBorder),
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Filled.SwapVert,
-                contentDescription = null,
-                tint = contentColor,
-                modifier = Modifier.size(14.dp)
-            )
-            Text(
-                text = "排序",
-                fontSize = 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = contentColor
-            )
-        }
-    }
-}
-
-@Composable
-private fun SortErrorBanner(
-    message: String,
-    onDismiss: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(12.dp),
-        color = Color(0xFFFEF2F2),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.3f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(
-                text = message,
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.weight(1f)
-            )
-            TextButton(
-                onClick = onDismiss,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                modifier = Modifier.height(28.dp)
-            ) {
-                Text("知道了", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
-            }
-        }
-    }
-}
-
-@Composable
-private fun SortActionBar(
-    isSubmitting: Boolean,
-    onCancel: () -> Unit,
-    onSubmit: () -> Unit
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 6.dp
-    ) {
-        Column {
-            HorizontalDivider(color = ParentColors.CardBorder)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    onClick = onCancel,
-                    enabled = !isSubmitting,
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                ) {
-                    Text("取消", fontWeight = FontWeight.SemiBold)
+            if (uiState.isSortMode) {
+                val activeSortDate = if (uiState.viewMode == ViewMode.CALENDAR) {
+                    uiState.selectedDate.toString()
+                } else {
+                    todayString
                 }
-                Button(
-                    onClick = onSubmit,
-                    enabled = !isSubmitting,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ParentColors.WarmAmber,
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                ) {
-                    if (isSubmitting) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(18.dp),
-                            strokeWidth = 2.dp,
-                            color = Color.White
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text("提交中", fontWeight = FontWeight.SemiBold)
-                    } else {
-                        Text("提交", fontWeight = FontWeight.SemiBold)
+                SortActionBar(
+                    isSubmitting = uiState.isSubmittingSort,
+                    onCancel = {
+                        dragSortController.clearDragState()
+                        viewModel.cancelSortMode()
+                    },
+                    onSubmit = {
+                        dragSortController.clearDragState()
+                        viewModel.submitSortOrder(activeSortDate)
                     }
-                }
+                )
             }
         }
     }

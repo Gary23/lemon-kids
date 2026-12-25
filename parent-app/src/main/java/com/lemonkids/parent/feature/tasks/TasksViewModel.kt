@@ -107,6 +107,7 @@ class TasksViewModel @Inject constructor(
     val uiState: StateFlow<TasksUiState> = _uiState.asStateFlow()
 
     private var hasLoadedOnce = false
+    internal var todayProvider: () -> LocalDate = { LocalDate.now(ZoneId.of("Asia/Shanghai")) }
     init {
         loadData()
     }
@@ -263,7 +264,7 @@ class TasksViewModel @Inject constructor(
     }
 
     fun toggleViewMode() {
-        if (_uiState.value.isSubmittingSort) return
+        if (_uiState.value.isSortMode || _uiState.value.isSubmittingSort) return
         val next = if (_uiState.value.viewMode == ViewMode.LIST) ViewMode.CALENDAR else ViewMode.LIST
         _uiState.value = _uiState.value.copy(
             viewMode = next,
@@ -286,6 +287,7 @@ class TasksViewModel @Inject constructor(
     }
 
     fun changeMonth(yearMonth: YearMonth) {
+        if (_uiState.value.isSortMode || _uiState.value.isSubmittingSort) return
         viewModelScope.launch {
             _uiState.value = _uiState.value.copy(selectedDate = yearMonth.atDay(1))
             loadMonthData(yearMonth)
@@ -310,6 +312,7 @@ class TasksViewModel @Inject constructor(
     }
 
     fun onDateClicked(date: LocalDate) {
+        if (_uiState.value.isSortMode || _uiState.value.isSubmittingSort) return
         val tasks = _uiState.value.monthTasks[date] ?: emptyList()
         _uiState.value = _uiState.value.copy(
             selectedDate = date,
@@ -606,11 +609,19 @@ class TasksViewModel @Inject constructor(
         deleteTasks(ids)
     }
 
-    /** 进入首页排序模式：记录当日各孩子基线顺序并与管理模式互斥。 */
-    fun enterSortMode(todayDate: String) {
+    /** 进入排序模式（支持主页今日任务与日历今天/未来选中日期）：记录各孩子基线顺序并与管理模式互斥。 */
+    fun enterSortMode(targetDate: String) {
         val state = _uiState.value
-        if (state.isSortMode || state.isSubmittingSort || state.viewMode != ViewMode.LIST) return
-        val baseline = buildSortDraft(state.tasks, todayDate)
+        if (state.isSortMode || state.isSubmittingSort) return
+        if (!isSortableDueDate(targetDate, todayProvider().toString())) return
+        val sourceTasks = when (state.viewMode) {
+            ViewMode.LIST -> state.tasks
+            ViewMode.CALENDAR -> {
+                if (targetDate != state.selectedDate.toString()) return
+                state.selectedDateTasks
+            }
+        }
+        val baseline = buildSortDraft(sourceTasks, targetDate)
         if (baseline.values.none { it.size >= 2 }) return
         _uiState.value = state.copy(
             isManageMode = false,
@@ -665,9 +676,10 @@ class TasksViewModel @Inject constructor(
     }
 
     /** 提交排序变更：仅对顺序发生变化的孩子串行调用 reorderTasks RPC。 */
-    fun submitSortOrder(todayDate: String) {
+    fun submitSortOrder(targetDate: String) {
         val state = _uiState.value
         if (!state.isSortMode || state.isSubmittingSort) return
+        if (state.viewMode == ViewMode.CALENDAR && targetDate != state.selectedDate.toString()) return
         val changed = changedChildOrders(state.sortBaselineIdsByChild, state.sortDraftIdsByChild)
         if (changed.isEmpty()) {
             cancelSortMode()
@@ -682,7 +694,7 @@ class TasksViewModel @Inject constructor(
 
             for ((childId, orderedIds) in changed) {
                 val childLabel = getChildName(childId).ifBlank { "孩子" }
-                taskRepository.reorderTasks(childId, todayDate, orderedIds).fold(
+                taskRepository.reorderTasks(childId, targetDate, orderedIds).fold(
                     onSuccess = { succeededOrders[childId] = orderedIds },
                     onFailure = { error ->
                         val (friendly, isConflict) = formatSortSubmitError(error.message)
@@ -694,25 +706,26 @@ class TasksViewModel @Inject constructor(
             }
 
             // 对已成功提交的孩子乐观同步本地 sortOrder，避免刷新完成前画面跳回旧顺序。
-            val updatedTasks = if (succeededOrders.isEmpty()) {
-                _uiState.value.tasks
-            } else {
-                val rankMap = buildMap<Pair<String, String>, Int> {
-                    succeededOrders.forEach { (childId, ids) ->
-                        ids.forEachIndexed { index, taskId -> put(childId to taskId, index) }
-                    }
+            val currentState = _uiState.value
+            val rankMap = buildMap<Pair<String, String>, Int> {
+                succeededOrders.forEach { (childId, ids) ->
+                    ids.forEachIndexed { index, taskId -> put(childId to taskId, index) }
                 }
-                sortTasksForDisplay(
-                    _uiState.value.tasks.map { task ->
-                        if (task.dueDate != todayDate) task
-                        else rankMap[task.childId to task.id]?.let { task.copy(sortOrder = it) } ?: task
-                    }
-                )
             }
+            val updatedTasks = applySortRankToItems(currentState.tasks, targetDate, rankMap)
+            val updatedSelectedDateTasks = if (targetDate == currentState.selectedDate.toString()) {
+                applySortRankToItems(currentState.selectedDateTasks, targetDate, rankMap)
+            } else {
+                currentState.selectedDateTasks
+            }
+            val targetLocalDate = runCatching { LocalDate.parse(targetDate) }.getOrNull()
+            val updatedMonthTasks = applySortRankToMonthTasks(currentState.monthTasks, targetLocalDate, rankMap)
 
             if (failureMessages.isEmpty()) {
-                _uiState.value = _uiState.value.copy(
+                _uiState.value = currentState.copy(
                     tasks = updatedTasks,
+                    monthTasks = updatedMonthTasks,
+                    selectedDateTasks = updatedSelectedDateTasks,
                     isSortMode = false,
                     isSubmittingSort = false,
                     sortBaselineIdsByChild = emptyMap(),
@@ -729,8 +742,10 @@ class TasksViewModel @Inject constructor(
                 }
                 if (hasConflict) {
                     // 并发冲突说明服务端列表集合已变，退出旧草稿并触发刷新以获取权威列表。
-                    _uiState.value = _uiState.value.copy(
+                    _uiState.value = currentState.copy(
                         tasks = updatedTasks,
+                        monthTasks = updatedMonthTasks,
+                        selectedDateTasks = updatedSelectedDateTasks,
                         isSortMode = false,
                         isSubmittingSort = false,
                         sortBaselineIdsByChild = emptyMap(),
@@ -738,16 +753,49 @@ class TasksViewModel @Inject constructor(
                         sortErrorMessage = summary
                     )
                     taskRepository.refreshTasks()
+                    if (currentState.viewMode == ViewMode.CALENDAR) {
+                        loadMonthData(YearMonth.from(currentState.selectedDate))
+                        refreshSelectedDateTasks()
+                    }
                 } else {
-                    _uiState.value = _uiState.value.copy(
+                    _uiState.value = currentState.copy(
                         tasks = updatedTasks,
+                        monthTasks = updatedMonthTasks,
+                        selectedDateTasks = updatedSelectedDateTasks,
                         isSubmittingSort = false,
-                        sortBaselineIdsByChild = _uiState.value.sortBaselineIdsByChild + succeededOrders,
+                        sortBaselineIdsByChild = currentState.sortBaselineIdsByChild + succeededOrders,
                         sortErrorMessage = summary
                     )
                 }
             }
         }
+    }
+
+    private fun applySortRankToItems(
+        items: List<TaskUiItem>,
+        targetDate: String,
+        rankMap: Map<Pair<String, String>, Int>
+    ): List<TaskUiItem> {
+        if (rankMap.isEmpty()) return items
+        return sortTasksForDisplay(
+            items.map { task ->
+                if (task.dueDate != targetDate) task
+                else rankMap[task.childId to task.id]?.let { task.copy(sortOrder = it) } ?: task
+            }
+        )
+    }
+
+    private fun applySortRankToMonthTasks(
+        monthTasks: Map<LocalDate, List<Task>>,
+        targetLocalDate: LocalDate?,
+        rankMap: Map<Pair<String, String>, Int>
+    ): Map<LocalDate, List<Task>> {
+        if (rankMap.isEmpty() || targetLocalDate == null) return monthTasks
+        val existing = monthTasks[targetLocalDate] ?: return monthTasks
+        val updated = existing.map { task ->
+            rankMap[task.childId to task.id]?.let { task.copy(sortOrder = it) } ?: task
+        }.sortedWith(compareBy<Task>({ it.sortOrder }, { it.createdAt }, { it.id }))
+        return monthTasks + (targetLocalDate to updated)
     }
 
     private fun getChildName(childId: String) =

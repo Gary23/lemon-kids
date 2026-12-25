@@ -1,5 +1,7 @@
 package com.lemonkids.parent.feature.tasks
 
+import java.time.LocalDate
+
 /** 纯 Kotlin 辅助函数：分类标签规范、显示顺序比较、草稿操作与拖拽偏移计算。 */
 
 data class DragSwap(
@@ -20,6 +22,11 @@ val TaskDisplayOrderComparator: Comparator<TaskUiItem> =
 fun sortTasksForDisplay(tasks: List<TaskUiItem>): List<TaskUiItem> =
     tasks.sortedWith(TaskDisplayOrderComparator)
 
+/** 校验日期是否允许排序（仅今天及未来日期，与服务端 reorder_tasks 规则一致）。 */
+fun isSortableDueDate(dueDate: String, todayDate: String): Boolean = runCatching {
+    !LocalDate.parse(dueDate).isBefore(LocalDate.parse(todayDate))
+}.getOrDefault(false)
+
 /** 至少有一个孩子在指定日期有 2 条及以上任务时，才允许进入排序模式。 */
 fun canEnterSortMode(tasks: List<TaskUiItem>, dueDate: String): Boolean =
     tasks.asSequence()
@@ -27,6 +34,10 @@ fun canEnterSortMode(tasks: List<TaskUiItem>, dueDate: String): Boolean =
         .groupBy { it.childId }
         .values
         .any { it.size >= 2 }
+
+/** 判断指定日期在满足日期边界（今天及未来）与任务数量条件时是否可进入排序模式。 */
+fun canEnterSortModeOnDate(tasks: List<TaskUiItem>, dueDate: String, todayDate: String): Boolean =
+    isSortableDueDate(dueDate, todayDate) && canEnterSortMode(tasks, dueDate)
 
 /** 基于指定日期任务构建「childId → 按当前顺序排列的 taskId 列表」草稿。 */
 fun buildSortDraft(tasks: List<TaskUiItem>, dueDate: String): Map<String, List<String>> =

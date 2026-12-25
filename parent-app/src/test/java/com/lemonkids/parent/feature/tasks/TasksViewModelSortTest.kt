@@ -38,6 +38,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import java.lang.reflect.Proxy
+import java.time.LocalDate
+import java.time.YearMonth
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TasksViewModelSortTest {
@@ -56,12 +58,12 @@ class TasksViewModelSortTest {
         Dispatchers.resetMain()
     }
 
-    private fun makeTask(id: String, childId: String, sortOrder: Int) = Task(
+    private fun makeTask(id: String, childId: String, sortOrder: Int, dueDate: String = today) = Task(
         id = id,
         familyId = "fam-1",
         title = "任务-$id",
         childId = childId,
-        dueDate = today,
+        dueDate = dueDate,
         category = "学习",
         sortOrder = sortOrder,
         createdAt = "2026-12-24T01:00:00Z"
@@ -69,10 +71,12 @@ class TasksViewModelSortTest {
 
     private class FakeTaskRepository(
         private val tasksByChild: Map<String, List<Task>>,
+        var monthTasksProvider: (String, Int, Int) -> List<Task> = { _, _, _ -> emptyList() },
         private val reorderHandler: (String, String, List<String>) -> Result<Unit> = { _, _, _ -> Result.success(Unit) }
     ) : TaskRepository {
         val reorderCalls = mutableListOf<Triple<String, String, List<String>>>()
         var refreshCount = 0
+        var monthFetchCount = 0
 
         override fun observeTodayTasks(childId: String, date: String): Flow<List<Task>> = emptyFlow()
         override fun observeTasksForDate(childId: String, date: String): Flow<List<Task>> = emptyFlow()
@@ -82,7 +86,10 @@ class TasksViewModelSortTest {
         override suspend fun refreshTasks() {
             refreshCount++
         }
-        override suspend fun getMonthTasks(childId: String, year: Int, month: Int): List<Task> = emptyList()
+        override suspend fun getMonthTasks(childId: String, year: Int, month: Int): List<Task> {
+            monthFetchCount++
+            return monthTasksProvider(childId, year, month)
+        }
         override suspend fun createTask(task: Task): Result<String> = error("unused")
         override suspend fun createTasksFromSelection(
             childId: String,
@@ -169,7 +176,10 @@ class TasksViewModelSortTest {
             categoryRepository = categoryRepo,
             taskTemplateRepository = templateRepo,
             appContext = ContextWrapper(null)
-        ).also { viewModels.add(it) }
+        ).also {
+            it.todayProvider = { LocalDate.parse(today) }
+            viewModels.add(it)
+        }
     }
 
     @Test
@@ -294,5 +304,142 @@ class TasksViewModelSortTest {
 
         vm.toggleManageMode()
         assertFalse(vm.uiState.value.isManageMode)
+    }
+
+    @Test
+    fun calendarViewAllowsSortForFutureDateAndRejectsPastDate() = runTest(dispatcher) {
+        val pastDate = "2026-12-23"
+        val futureDate = "2026-12-26"
+        val monthList = listOf(
+            makeTask("p1", "c1", 0, dueDate = pastDate),
+            makeTask("p2", "c1", 1, dueDate = pastDate),
+            makeTask("f1", "c1", 0, dueDate = futureDate),
+            makeTask("f2", "c1", 1, dueDate = futureDate)
+        )
+        val repo = FakeTaskRepository(
+            tasksByChild = emptyMap(),
+            monthTasksProvider = { childId, _, _ -> if (childId == "c1") monthList else emptyList() }
+        )
+        val vm = createViewModel(listOf(ChildUserInfo("c1", "小明", 10)), repo)
+        advanceUntilIdle()
+
+        vm.toggleViewMode()
+        advanceUntilIdle()
+        assertEquals(ViewMode.CALENDAR, vm.uiState.value.viewMode)
+
+        vm.onDateClicked(LocalDate.parse(pastDate))
+        vm.enterSortMode(pastDate)
+        assertFalse(vm.uiState.value.isSortMode)
+
+        vm.onDateClicked(LocalDate.parse(futureDate))
+        vm.enterSortMode(futureDate)
+        assertTrue(vm.uiState.value.isSortMode)
+        assertEquals(listOf("f1", "f2"), vm.uiState.value.sortDraftIdsByChild["c1"])
+    }
+
+    @Test
+    fun calendarViewCancelAndSubmitUpdateSelectedDateAndMonthTasks() = runTest(dispatcher) {
+        val futureDate = "2026-12-26"
+        val futureLocalDate = LocalDate.parse(futureDate)
+        val monthList = listOf(
+            makeTask("f1", "c1", 0, dueDate = futureDate),
+            makeTask("f2", "c1", 1, dueDate = futureDate)
+        )
+        val repo = FakeTaskRepository(
+            tasksByChild = mapOf("c1" to monthList),
+            monthTasksProvider = { childId, _, _ -> if (childId == "c1") monthList else emptyList() }
+        )
+        val vm = createViewModel(listOf(ChildUserInfo("c1", "小明", 10)), repo)
+        advanceUntilIdle()
+
+        vm.toggleViewMode()
+        advanceUntilIdle()
+        vm.onDateClicked(futureLocalDate)
+
+        // 先验证取消不写库并恢复顺序
+        vm.enterSortMode(futureDate)
+        vm.moveDraftTask("c1", 0, 1)
+        vm.cancelSortMode()
+        assertFalse(vm.uiState.value.isSortMode)
+        assertTrue(repo.reorderCalls.isEmpty())
+        assertEquals(listOf("f1", "f2"), vm.uiState.value.selectedDateTasks.map { it.id })
+
+        // 再验证提交同步更新 selectedDateTasks、monthTasks 与 tasks
+        vm.enterSortMode(futureDate)
+        vm.moveDraftTask("c1", 0, 1)
+        vm.submitSortOrder(futureDate)
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isSortMode)
+        assertNull(vm.uiState.value.sortErrorMessage)
+        assertEquals(listOf(Triple("c1", futureDate, listOf("f2", "f1"))), repo.reorderCalls)
+        assertEquals(listOf("f2", "f1"), vm.uiState.value.selectedDateTasks.map { it.id })
+        assertEquals(listOf("f2", "f1"), vm.uiState.value.monthTasks[futureLocalDate]?.map { it.id })
+        assertEquals(listOf("f2", "f1"), vm.uiState.value.tasks.filter { it.dueDate == futureDate }.map { it.id })
+    }
+
+    @Test
+    fun calendarViewSortModeLocksDateMonthAndViewSwitching() = runTest(dispatcher) {
+        val futureDate = "2026-12-26"
+        val monthList = listOf(
+            makeTask("f1", "c1", 0, dueDate = futureDate),
+            makeTask("f2", "c1", 1, dueDate = futureDate)
+        )
+        val repo = FakeTaskRepository(
+            tasksByChild = emptyMap(),
+            monthTasksProvider = { childId, _, _ -> if (childId == "c1") monthList else emptyList() }
+        )
+        val vm = createViewModel(listOf(ChildUserInfo("c1", "小明", 10)), repo)
+        advanceUntilIdle()
+
+        vm.toggleViewMode()
+        advanceUntilIdle()
+        vm.onDateClicked(LocalDate.parse(futureDate))
+        vm.enterSortMode(futureDate)
+        assertTrue(vm.uiState.value.isSortMode)
+
+        vm.onDateClicked(LocalDate.parse("2026-12-27"))
+        vm.changeMonth(YearMonth.of(2027, 1))
+        vm.toggleViewMode()
+
+        assertEquals(LocalDate.parse(futureDate), vm.uiState.value.selectedDate)
+        assertEquals(ViewMode.CALENDAR, vm.uiState.value.viewMode)
+        assertTrue(vm.uiState.value.isSortMode)
+    }
+
+    @Test
+    fun calendarViewSubmitConflictReloadsMonthDataAndUpdatesSelectedDate() = runTest(dispatcher) {
+        val futureDate = "2026-12-26"
+        var serverTasks = listOf(
+            makeTask("f1", "c1", 0, dueDate = futureDate),
+            makeTask("f2", "c1", 1, dueDate = futureDate)
+        )
+        val repo = FakeTaskRepository(
+            tasksByChild = emptyMap(),
+            monthTasksProvider = { childId, _, _ -> if (childId == "c1") serverTasks else emptyList() },
+            reorderHandler = { _, _, _ ->
+                Result.failure(IllegalStateException("Task list changed, please refresh and reorder again"))
+            }
+        )
+        val vm = createViewModel(listOf(ChildUserInfo("c1", "小明", 10)), repo)
+        advanceUntilIdle()
+
+        vm.toggleViewMode()
+        advanceUntilIdle()
+        vm.onDateClicked(LocalDate.parse(futureDate))
+        vm.enterSortMode(futureDate)
+        vm.moveDraftTask("c1", 0, 1)
+
+        // 模拟其他端新增了一项任务导致提交冲突
+        serverTasks = serverTasks + makeTask("f3", "c1", 2, dueDate = futureDate)
+        val fetchBeforeSubmit = repo.monthFetchCount
+        vm.submitSortOrder(futureDate)
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isSortMode)
+        assertEquals(1, repo.refreshCount)
+        assertEquals(fetchBeforeSubmit + 1, repo.monthFetchCount)
+        assertEquals("任务列表已变化，请刷新后重新排序", vm.uiState.value.sortErrorMessage)
+        assertEquals(listOf("f1", "f2", "f3"), vm.uiState.value.selectedDateTasks.map { it.id })
     }
 }

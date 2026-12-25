@@ -65,6 +65,26 @@ class TaskDragSortHelperTest {
     }
 
     @Test
+    fun isSortableDueDateAndCanEnterSortModeOnDateRejectPastDates() {
+        assertFalse(isSortableDueDate("2026-12-23", "2026-12-24"))
+        assertTrue(isSortableDueDate("2026-12-24", "2026-12-24"))
+        assertTrue(isSortableDueDate("2026-12-25", "2026-12-24"))
+        assertFalse(isSortableDueDate("invalid-date", "2026-12-24"))
+
+        val pastTasks = listOf(
+            task("p1", dueDate = "2026-12-23"),
+            task("p2", dueDate = "2026-12-23")
+        )
+        assertFalse(canEnterSortModeOnDate(pastTasks, "2026-12-23", "2026-12-24"))
+
+        val futureTasks = listOf(
+            task("f1", dueDate = "2026-12-26"),
+            task("f2", dueDate = "2026-12-26")
+        )
+        assertTrue(canEnterSortModeOnDate(futureTasks, "2026-12-26", "2026-12-24"))
+    }
+
+    @Test
     fun moveItemAndChangedChildOrdersWorkCorrectly() {
         assertEquals(listOf("b", "c", "a"), moveItem(listOf("a", "b", "c"), 0, 2))
         assertEquals(listOf("c", "a", "b"), moveItem(listOf("a", "b", "c"), 2, 0))
