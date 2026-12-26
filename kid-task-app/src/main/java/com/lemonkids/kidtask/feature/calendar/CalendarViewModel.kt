@@ -7,6 +7,7 @@ import com.lemonkids.shared.repository.AuthRepository
 import com.lemonkids.shared.repository.RewardRepository
 import com.lemonkids.shared.repository.TaskRepository
 import com.lemonkids.kidtask.feature.home.TaskActionRunner
+import com.lemonkids.kidtask.feature.home.sortTaskUiItemsByParentOrder
 import com.lemonkids.kidtask.feature.home.taskActionFailureMessage
 import com.lemonkids.kidtask.feature.pomodoro.PomodoroManager
 import com.lemonkids.kidtask.ui.components.TaskUiItem
@@ -59,11 +60,7 @@ fun dayDisplayStatus(date: LocalDate, today: LocalDate, summary: DayTaskSummary)
     }
 
 fun sortCalendarTasks(tasks: List<TaskUiItem>): List<TaskUiItem> =
-    tasks.sortedWith(
-        compareBy<TaskUiItem> { it.status == "DONE" || it.status == "VERIFIED" }
-            .thenBy { it.dueTime.isNullOrBlank() }
-            .thenBy { it.dueTime ?: "" }
-    )
+    sortTaskUiItemsByParentOrder(tasks)
 
 fun selectedDateForMonth(target: YearMonth, today: LocalDate): LocalDate =
     if (YearMonth.from(today) == target) today else target.atDay(1)
@@ -218,6 +215,8 @@ class CalendarViewModel @Inject constructor(
         id = id, title = title, description = description,
         status = status.name, category = category,
         dueDate = dueDate, dueTime = dueTime, rewardPoints = rewardPoints, penaltyPoints = penaltyPoints,
-        sourceCategoryId = sourceCategoryId
+        sourceCategoryId = sourceCategoryId,
+        sortOrder = sortOrder,
+        createdAt = createdAt
     )
 }

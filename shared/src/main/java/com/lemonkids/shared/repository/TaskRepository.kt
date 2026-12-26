@@ -45,4 +45,6 @@ interface TaskRepository {
     suspend fun getTaskById(taskId: String): Result<Task>
     /** 对已完成任务逐项更正领域，由服务端记录审计。 */
     suspend fun correctGrowthDomain(taskId: String, growthDomain: String): Result<Unit>
+    /** 按传入顺序原子更新指定孩子、指定日期下全部有效任务的 sort_order。 */
+    suspend fun reorderTasks(childId: String, dueDate: String, taskIds: List<String>): Result<Unit>
 }

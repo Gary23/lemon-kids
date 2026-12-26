@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,25 +20,18 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -58,8 +52,6 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -80,80 +72,104 @@ fun TasksScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val today = remember { LocalDate.now(ZoneId.of("Asia/Shanghai")) }
+    val todayString = today.toString()
     // 列表页是家长端首页，只聚焦今天；历史和未来任务统一在日历中查看。
-    val todayTasks = uiState.tasks.filter { it.dueDate == today.toString() }
+    val todayTasks = remember(uiState.tasks, todayString) {
+        sortTasksForDisplay(uiState.tasks.filter { it.dueDate == todayString })
+    }
     var statusFilter by remember { mutableStateOf(TaskStatusFilter.ALL) }
-    var deleteRequest by remember { mutableStateOf<CategoryDeleteRequest?>(null) }
+    val effectiveFilter = if (uiState.isSortMode) TaskStatusFilter.ALL else statusFilter
+    val canSort = remember(todayTasks, todayString) { canEnterSortMode(todayTasks, todayString) }
 
     val completedCount = todayTasks.count { it.status == "DONE" || it.status == "VERIFIED" }
     val pendingCount = todayTasks.count { it.status == "PENDING" }
     val earnedPoints = todayTasks
         .filter { it.status == "DONE" || it.status == "VERIFIED" }
         .sumOf { it.rewardPoints }
-    val filteredTodayTasks = when (statusFilter) {
+    val filteredTodayTasks = when (effectiveFilter) {
         TaskStatusFilter.ALL -> todayTasks
         TaskStatusFilter.PENDING -> todayTasks.filter { it.status == "PENDING" }
         TaskStatusFilter.DONE -> todayTasks.filter { it.status == "DONE" || it.status == "VERIFIED" }
     }
+
+    val lazyListState = rememberLazyListState()
+    val dragSortController = rememberTaskDragSortController(
+        lazyListState = lazyListState,
+        isSortMode = uiState.isSortMode,
+        isSubmittingSort = uiState.isSubmittingSort,
+        sortDraftIdsByChild = uiState.sortDraftIdsByChild,
+        onMoveTask = viewModel::moveDraftTask
+    )
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         Column(modifier = Modifier.fillMaxSize()) {
             TopAppBar(
                 title = {
                     Text(
-                        "任务管理",
+                        text = if (uiState.isSortMode) "调整任务顺序" else "任务管理",
                         fontWeight = FontWeight.Bold,
                         fontSize = 20.sp,
                         color = MaterialTheme.colorScheme.onBackground
                     )
                 },
                 actions = {
-                    if (uiState.isManageMode) {
-                        TextButton(
-                            onClick = { viewModel.batchDeleteTasks() },
-                            enabled = uiState.selectedTaskIds.isNotEmpty()
-                        ) {
-                            Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(4.dp))
+                    when {
+                        uiState.isSortMode -> {
                             Text(
-                                "删除${if (uiState.selectedTaskIds.isNotEmpty()) "(${uiState.selectedTaskIds.size})" else ""}",
-                                color = if (uiState.selectedTaskIds.isNotEmpty()) MaterialTheme.colorScheme.error
-                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                text = "同孩子内拖动调序",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(end = 16.dp)
                             )
                         }
-                        TextButton(onClick = { viewModel.toggleManageMode() }) {
-                            Text("退出")
-                        }
-                    } else {
-                        ViewModeSwitch(
-                            viewMode = uiState.viewMode,
-                            onSelect = { target ->
-                                if (uiState.viewMode != target) viewModel.toggleViewMode()
-                            }
-                        )
-                        if (uiState.viewMode == ViewMode.LIST) {
+                        uiState.isManageMode -> {
                             TextButton(
-                                onClick = { viewModel.toggleManageMode() },
-                                contentPadding = PaddingValues(horizontal = 8.dp)
+                                onClick = { viewModel.batchDeleteTasks() },
+                                enabled = uiState.selectedTaskIds.isNotEmpty()
                             ) {
-                                Text("管理", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    "删除${if (uiState.selectedTaskIds.isNotEmpty()) "(${uiState.selectedTaskIds.size})" else ""}",
+                                    color = if (uiState.selectedTaskIds.isNotEmpty()) MaterialTheme.colorScheme.error
+                                    else MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            TextButton(onClick = { viewModel.toggleManageMode() }) {
+                                Text("退出")
                             }
                         }
-                        Button(
-                            onClick = onCreateTask,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = ParentColors.WarmAmber,
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                            modifier = Modifier
-                                .padding(end = 10.dp)
-                                .height(34.dp)
-                        ) {
-                            Icon(Icons.Filled.Add, contentDescription = "新建任务", modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(2.dp))
-                            Text("新建", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        else -> {
+                            ViewModeSwitch(
+                                viewMode = uiState.viewMode,
+                                onSelect = { target ->
+                                    if (uiState.viewMode != target) viewModel.toggleViewMode()
+                                }
+                            )
+                            if (uiState.viewMode == ViewMode.LIST) {
+                                TextButton(
+                                    onClick = { viewModel.toggleManageMode() },
+                                    contentPadding = PaddingValues(horizontal = 8.dp)
+                                ) {
+                                    Text("管理", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                            Button(
+                                onClick = onCreateTask,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ParentColors.WarmAmber,
+                                    contentColor = Color.White
+                                ),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
+                                modifier = Modifier
+                                    .padding(end = 10.dp)
+                                    .height(34.dp)
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = "新建任务", modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(2.dp))
+                                Text("新建", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            }
                         }
                     }
                 },
@@ -173,55 +189,62 @@ fun TasksScreen(
                 )
             }
 
-            when {
-                uiState.viewMode == ViewMode.CALENDAR -> {
-                    CalendarView(
-                        onEditTask = onEditTask,
-                        onDeleteTask = { viewModel.deleteTask(it) },
-                        onDeleteCategoryTasks = { label, taskIds ->
-                            deleteRequest = CategoryDeleteRequest(label, taskIds)
-                        },
-                        onCreateTask = { date ->
-                            viewModel.onDateClicked(date)
-                            onCreateTask()
-                        },
-                        viewModel = viewModel
-                    )
-                }
-                todayTasks.isEmpty() && !uiState.isLoading -> {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.padding(24.dp)
-                        ) {
-                            Text("\uD83C\uDF4B", fontSize = 44.sp)
-                            Spacer(Modifier.height(10.dp))
-                            Text(
-                                "今天还没有安排任务",
-                                fontSize = 16.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onBackground
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                "点击右上角「+ 新建」快速排程，或切换到日历查看其他日期",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                textAlign = TextAlign.Center
-                            )
+            uiState.sortErrorMessage?.let { message ->
+                SortErrorBanner(
+                    message = message,
+                    onDismiss = { viewModel.dismissSortError() }
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            ) {
+                when {
+                    uiState.viewMode == ViewMode.CALENDAR -> {
+                        CalendarView(
+                            onEditTask = onEditTask,
+                            onDeleteTask = { viewModel.deleteTask(it) },
+                            onCreateTask = { date ->
+                                viewModel.onDateClicked(date)
+                                onCreateTask()
+                            },
+                            viewModel = viewModel
+                        )
+                    }
+                    todayTasks.isEmpty() && !uiState.isLoading -> {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier.padding(24.dp)
+                            ) {
+                                Text("\uD83C\uDF4B", fontSize = 44.sp)
+                                Spacer(Modifier.height(10.dp))
+                                Text(
+                                    "今天还没有安排任务",
+                                    fontSize = 16.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Spacer(Modifier.height(4.dp))
+                                Text(
+                                    "点击右上角「+ 新建」快速排程，或切换到日历查看其他日期",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
                         }
                     }
-                }
-                else -> {
-                    Box(Modifier.fillMaxSize()) {
+                    else -> {
                         val tasksByChild = filteredTodayTasks.groupBy { it.childId }
-                        val orderedChildIds = uiState.childUsers.map { it.uid }.filter { it in tasksByChild } +
-                            tasksByChild.keys.filter { it !in uiState.childUsers.map { child -> child.uid } }
-                        val categoryKeys = tasksByChild.flatMap { (childId, tasks) ->
-                            tasks.map { "$childId:${it.categoryName}" }.distinct()
-                        }.toSet()
+                        val childUserOrder = uiState.childUsers.map { it.uid }
+                        val orderedChildIds = childUserOrder.filter { it in tasksByChild } +
+                            tasksByChild.keys.filter { it !in childUserOrder }
 
                         LazyColumn(
+                            state = lazyListState,
                             modifier = Modifier.fillMaxSize(),
                             contentPadding = PaddingValues(bottom = 16.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -254,40 +277,50 @@ fun TasksScreen(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(horizontal = 16.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
                                         FilterPill(
                                             label = "全部 (${todayTasks.size})",
-                                            selected = statusFilter == TaskStatusFilter.ALL,
+                                            selected = effectiveFilter == TaskStatusFilter.ALL,
+                                            enabled = !uiState.isSortMode,
                                             onClick = { statusFilter = TaskStatusFilter.ALL }
                                         )
                                         FilterPill(
                                             label = "待完成 ($pendingCount)",
-                                            selected = statusFilter == TaskStatusFilter.PENDING,
+                                            selected = effectiveFilter == TaskStatusFilter.PENDING,
+                                            enabled = !uiState.isSortMode,
                                             onClick = { statusFilter = TaskStatusFilter.PENDING }
                                         )
                                         FilterPill(
                                             label = "已完成 ($completedCount)",
-                                            selected = statusFilter == TaskStatusFilter.DONE,
+                                            selected = effectiveFilter == TaskStatusFilter.DONE,
+                                            enabled = !uiState.isSortMode,
                                             onClick = { statusFilter = TaskStatusFilter.DONE }
                                         )
                                     }
 
-                                    val allExpanded = categoryKeys.isNotEmpty() && categoryKeys.all {
-                                        uiState.expandedCategories.contains(it)
-                                    }
-                                    if (categoryKeys.isNotEmpty()) {
+                                    if (uiState.isSortMode) {
                                         Text(
-                                            text = if (allExpanded) "全部折叠" else "全部展开",
+                                            text = "排序中",
                                             fontSize = 12.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(8.dp))
-                                                .clickable { viewModel.toggleCollapseAll(categoryKeys) }
-                                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = ParentColors.WarmAmber,
+                                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                                        )
+                                    } else {
+                                        SortEntryButton(
+                                            enabled = canSort && !uiState.isManageMode && !uiState.isLoading,
+                                            onClick = {
+                                                statusFilter = TaskStatusFilter.ALL
+                                                viewModel.enterSortMode(todayString)
+                                            }
                                         )
                                     }
                                 }
@@ -311,7 +344,12 @@ fun TasksScreen(
                             }
 
                             for (childId in orderedChildIds) {
-                                val childTasks = tasksByChild[childId] ?: continue
+                                val rawChildTasks = tasksByChild[childId] ?: continue
+                                val childTasks = if (uiState.isSortMode) {
+                                    applyChildSortDraft(rawChildTasks, uiState.sortDraftIdsByChild[childId])
+                                } else {
+                                    sortTasksForDisplay(rawChildTasks)
+                                }
                                 val childName = uiState.childUsers.find { it.uid == childId }?.name
                                     ?: childTasks.firstOrNull()?.childName.orEmpty().ifBlank { "孩子" }
                                 item(key = "child_$childId") {
@@ -342,48 +380,34 @@ fun TasksScreen(
                                             fontWeight = FontWeight.Bold,
                                             color = MaterialTheme.colorScheme.onBackground
                                         )
-                                    }
-                                }
-                                val grouped = childTasks.groupBy { it.categoryName }
-                                val categoryNames = uiState.categories.map { it.name }
-                                val orderedCategoryNames = categoryNames.filter { it in grouped } +
-                                    grouped.keys.filter { it !in categoryNames }
-                                for (categoryName in orderedCategoryNames) {
-                                    val tasks = grouped[categoryName] ?: continue
-                                    val displayName = when (categoryName) {
-                                        "other", "" -> "默认"
-                                        else -> categoryName
-                                    }
-                                    val categoryKey = "$childId:$categoryName"
-                                    val isExpanded = uiState.expandedCategories.contains(categoryKey)
-                                    val cancellableIds = tasks.filter { it.isCancellableByParent() }.map { it.id }
-                                    item(key = "cat_$categoryKey") {
-                                        CategoryHeader(
-                                            name = displayName,
-                                            count = tasks.size,
-                                            pendingCount = cancellableIds.size,
-                                            isExpanded = isExpanded,
-                                            onClick = { viewModel.toggleCategoryExpand(categoryKey) },
-                                            onDeletePending = {
-                                                deleteRequest = CategoryDeleteRequest(
-                                                    "$childName「$displayName」分类",
-                                                    cancellableIds
-                                                )
-                                            }
-                                        )
-                                    }
-                                    if (isExpanded) {
-                                        items(tasks, key = { "${it.id}_${it.dueDate}" }) { task ->
-                                            TaskRow(
-                                                task = task,
-                                                isManageMode = uiState.isManageMode,
-                                                isSelected = uiState.selectedTaskIds.contains(task.id),
-                                                onToggleSelect = { viewModel.toggleTaskSelection(task.id) },
-                                                onEdit = { onEditTask(task.id) },
-                                                onDelete = { viewModel.deleteTask(task.id) }
+                                        if (uiState.isSortMode && childTasks.size >= 2) {
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                "拖动右侧手柄排序",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
                                     }
+                                }
+
+                                items(childTasks, key = { "task_${it.id}" }) { task ->
+                                    TaskListItem(
+                                        task = task,
+                                        modifier = dragSortController.itemModifier(task.id, horizontalPadding = 16.dp),
+                                        isManageMode = uiState.isManageMode,
+                                        isSelected = uiState.selectedTaskIds.contains(task.id),
+                                        isSortMode = uiState.isSortMode,
+                                        isDragging = dragSortController.isDragging(task.id),
+                                        onToggleSelect = { viewModel.toggleTaskSelection(task.id) },
+                                        onEdit = { onEditTask(task.id) },
+                                        onDelete = { viewModel.deleteTask(task.id) },
+                                        dragHandleModifier = dragSortController.dragHandleModifier(
+                                            childId = childId,
+                                            taskId = task.id,
+                                            childTaskCount = childTasks.size
+                                        )
+                                    )
                                 }
                             }
                         }
@@ -396,30 +420,28 @@ fun TasksScreen(
                     }
                 }
             }
-        }
 
-        deleteRequest?.let { request ->
-            AlertDialog(
-                onDismissRequest = { deleteRequest = null },
-                title = { Text("删除分类任务") },
-                text = {
-                    Text("确定删除${request.label}当天的 ${request.taskIds.size} 个未完成任务吗？已完成任务不会受影响。")
-                },
-                confirmButton = {
-                    TextButton(onClick = {
-                        viewModel.deleteTasks(request.taskIds)
-                        deleteRequest = null
-                    }) { Text("删除", color = MaterialTheme.colorScheme.error) }
-                },
-                dismissButton = {
-                    TextButton(onClick = { deleteRequest = null }) { Text("取消") }
+            if (uiState.isSortMode) {
+                val activeSortDate = if (uiState.viewMode == ViewMode.CALENDAR) {
+                    uiState.selectedDate.toString()
+                } else {
+                    todayString
                 }
-            )
+                SortActionBar(
+                    isSubmitting = uiState.isSubmittingSort,
+                    onCancel = {
+                        dragSortController.clearDragState()
+                        viewModel.cancelSortMode()
+                    },
+                    onSubmit = {
+                        dragSortController.clearDragState()
+                        viewModel.submitSortOrder(activeSortDate)
+                    }
+                )
+            }
         }
     }
 }
-
-private data class CategoryDeleteRequest(val label: String, val taskIds: List<String>)
 
 @Composable
 private fun ViewModeSwitch(
@@ -543,233 +565,37 @@ private fun TodayProgressCard(
 }
 
 @Composable
-private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
+private fun FilterPill(
+    label: String,
+    selected: Boolean,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val bgColor = when {
+        selected -> MaterialTheme.colorScheme.onBackground
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val textColor = when {
+        selected -> Color.White
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Surface(
         shape = RoundedCornerShape(999.dp),
-        color = if (selected) MaterialTheme.colorScheme.onBackground else MaterialTheme.colorScheme.surface,
+        color = bgColor,
         border = if (selected) null else BorderStroke(1.dp, ParentColors.CardBorder),
-        modifier = Modifier.clickable(onClick = onClick)
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(enabled = enabled, onClick = onClick)
     ) {
         Text(
             text = label,
             fontSize = 12.sp,
             fontWeight = FontWeight.Medium,
-            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = textColor,
+            maxLines = 1,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
         )
-    }
-}
-
-@Composable
-private fun CategoryHeader(
-    name: String,
-    count: Int,
-    pendingCount: Int,
-    isExpanded: Boolean,
-    onClick: () -> Unit,
-    onDeletePending: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 4.dp, vertical = 6.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .clip(RoundedCornerShape(3.dp))
-                    .background(ParentColors.Info)
-            )
-            Spacer(Modifier.width(8.dp))
-            Text(name, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onBackground)
-            Spacer(Modifier.width(6.dp))
-            Text("$count 项", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (pendingCount > 0) {
-                TextButton(
-                    onClick = onDeletePending,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.height(28.dp)
-                ) {
-                    Text(
-                        "清空未完成($pendingCount)",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-            Icon(
-                if (isExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(20.dp)
-            )
-        }
-    }
-}
-
-@Composable
-private fun TaskRow(
-    task: TaskUiItem,
-    isManageMode: Boolean = false,
-    isSelected: Boolean = false,
-    onToggleSelect: () -> Unit = {},
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val canCancel = task.status == "PENDING" && runCatching {
-        LocalDate.parse(task.dueDate) >= LocalDate.now(ZoneId.of("Asia/Shanghai"))
-    }.getOrDefault(false)
-    val isDone = task.status == "DONE" || task.status == "VERIFIED"
-
-    val (statusText, statusTextColor, statusBgColor) = when (task.status) {
-        "DONE" -> Triple("已完成", ParentColors.OnSuccess, ParentColors.SuccessSurface)
-        "VERIFIED" -> Triple("已通过", ParentColors.OnSuccess, ParentColors.SuccessSurface)
-        "EXPIRED" -> Triple("已过期", MaterialTheme.colorScheme.onSurfaceVariant, MaterialTheme.colorScheme.surfaceVariant)
-        "REJECTED" -> Triple("已驳回", MaterialTheme.colorScheme.error, Color(0xFFFEF2F2))
-        else -> Triple("待完成", ParentColors.Pending, ParentColors.PendingSurface)
-    }
-
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp)
-            .clickable(enabled = isManageMode && canCancel || !isManageMode) {
-                if (isManageMode) onToggleSelect() else onEdit()
-            },
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(
-            width = 1.dp,
-            color = if (isSelected) ParentColors.WarmAmber else ParentColors.CardBorder
-        ),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) ParentColors.WarmSurface else MaterialTheme.colorScheme.surface
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            if (isManageMode && canCancel) {
-                Checkbox(
-                    checked = isSelected,
-                    onCheckedChange = { onToggleSelect() },
-                    colors = CheckboxDefaults.colors(
-                        checkedColor = MaterialTheme.colorScheme.primary,
-                        uncheckedColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    ),
-                    modifier = Modifier.size(36.dp)
-                )
-                Spacer(Modifier.width(4.dp))
-            }
-
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = task.title,
-                        fontWeight = FontWeight.SemiBold,
-                        fontSize = 15.sp,
-                        color = if (isDone) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
-                        textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Surface(
-                        shape = RoundedCornerShape(999.dp),
-                        color = statusBgColor
-                    ) {
-                        Text(
-                            text = statusText,
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = statusTextColor,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-
-                if (task.description.isNotBlank()) {
-                    Spacer(Modifier.height(5.dp))
-                    Text(
-                        text = "当天描述：${task.description}",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Spacer(Modifier.height(8.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(shape = RoundedCornerShape(6.dp), color = ParentColors.StarSurface) {
-                            Text(
-                                "+${task.rewardPoints} ⭐",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = ParentColors.StarText,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                            )
-                        }
-                        if (task.dueTime != null) {
-                            Surface(shape = RoundedCornerShape(6.dp), color = MaterialTheme.colorScheme.surfaceVariant) {
-                                Text(
-                                    task.dueTime,
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
-                                )
-                            }
-                        }
-                    }
-
-                    if (!isManageMode) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(onClick = onEdit, modifier = Modifier.size(28.dp)) {
-                                Icon(
-                                    Icons.Filled.Edit,
-                                    contentDescription = "编辑",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                            }
-                            if (canCancel) {
-                                IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
-                                    Icon(
-                                        Icons.Filled.Delete,
-                                        contentDescription = "删除",
-                                        tint = MaterialTheme.colorScheme.error.copy(alpha = 0.8f),
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
     }
 }

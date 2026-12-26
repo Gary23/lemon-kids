@@ -1,5 +1,6 @@
 package com.lemonkids.kidtask.feature.calendar
 
+import com.lemonkids.kidtask.feature.home.buildHomeTaskLayout
 import com.lemonkids.kidtask.ui.components.TaskUiItem
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -52,7 +53,26 @@ class CalendarStateTest {
     }
 
     @Test
-    fun taskOrderPlacesPendingBeforeCompletedAndSortsByDueTime() {
+    fun taskOrderPlacesPendingBeforeCompletedAndFollowsParentSortOrderThenFallback() {
+        val doneEarly = task("DONE").copy(sortOrder = 2, dueTime = "08:00", createdAt = "2026-12-24T08:00:00Z")
+        val pendingLateTimeHigherOrder = task("PENDING").copy(sortOrder = 1, dueTime = "10:00", createdAt = "2026-12-24T07:00:00Z")
+        val verifiedFirst = task("VERIFIED").copy(sortOrder = 0, dueTime = "09:00", createdAt = "2026-12-24T09:00:00Z")
+        val rejectedFirst = task("REJECTED").copy(sortOrder = 0, dueTime = null, createdAt = "2026-12-24T10:00:00Z")
+        val pendingTieDueA = task("PENDING_A").copy(status = "PENDING", sortOrder = 0, dueTime = null, createdAt = "2026-12-24T10:00:00Z")
+        val pendingTieDueB = task("PENDING_B").copy(status = "PENDING", sortOrder = 0, dueTime = null, createdAt = "2026-12-24T09:00:00Z")
+        val expected = listOf(pendingTieDueB, pendingTieDueA, rejectedFirst, pendingLateTimeHigherOrder, verifiedFirst, doneEarly)
+        val inputA = listOf(doneEarly, pendingLateTimeHigherOrder, verifiedFirst, rejectedFirst, pendingTieDueA, pendingTieDueB)
+        val inputB = inputA.reversed()
+
+        assertEquals(expected, sortCalendarTasks(inputA))
+        assertEquals(expected, sortCalendarTasks(inputB))
+
+        val homeLayout = buildHomeTaskLayout(inputA)
+        assertEquals(homeLayout.pending + homeLayout.completed, sortCalendarTasks(inputA))
+    }
+
+    @Test
+    fun taskOrderFallsBackToDueTimeWhenAllSortOrdersAreZero() {
         val doneEarly = task("DONE").copy(dueTime = "08:00")
         val pendingLate = task("PENDING").copy(dueTime = "10:00")
         val verified = task("VERIFIED").copy(dueTime = "09:00")

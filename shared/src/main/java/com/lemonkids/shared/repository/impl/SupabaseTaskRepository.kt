@@ -10,6 +10,7 @@ import com.lemonkids.shared.repository.TaskRepository
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.gotrue.Auth
 import io.github.jan.supabase.postgrest.Postgrest
+import io.github.jan.supabase.postgrest.query.Order
 import io.github.jan.supabase.postgrest.rpc
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -96,6 +97,9 @@ class SupabaseTaskRepository @Inject constructor(
                     val tasks = sessionGuard.execute(childId) {
                         postgrest.from("tasks").select {
                             filter { eq("child_id", childId); eq("due_date", date) }
+                            order("sort_order", Order.ASCENDING)
+                            order("created_at", Order.ASCENDING)
+                            order("id", Order.ASCENDING)
                         }.decodeList<Task>()
                     }
                     trySend(tasks.filter { it.deletedAt == null })
@@ -121,6 +125,10 @@ class SupabaseTaskRepository @Inject constructor(
                 val tasks = sessionGuard.execute(childId) {
                     postgrest.from("tasks").select {
                         filter { eq("child_id", childId) }
+                        order("due_date", Order.ASCENDING)
+                        order("sort_order", Order.ASCENDING)
+                        order("created_at", Order.ASCENDING)
+                        order("id", Order.ASCENDING)
                     }.decodeList<Task>()
                 }
                 trySend(tasks.filter { it.deletedAt == null })
@@ -163,6 +171,10 @@ class SupabaseTaskRepository @Inject constructor(
         val tasks = sessionGuard.execute(childId) {
             postgrest.from("tasks").select {
                 filter { eq("child_id", childId); gte("due_date", startDate); lte("due_date", endDate) }
+                order("due_date", Order.ASCENDING)
+                order("sort_order", Order.ASCENDING)
+                order("created_at", Order.ASCENDING)
+                order("id", Order.ASCENDING)
             }.decodeList<Task>()
         }
         return tasks.filter { it.deletedAt == null }
@@ -311,4 +323,27 @@ class SupabaseTaskRepository @Inject constructor(
         postgrest.rpc("correct_task_growth_domain", mapOf("p_task_id" to taskId, "p_growth_domain" to growthDomain))
         Unit
     }.onSuccess { taskRefreshEvents.tryEmit(Unit) }
+
+    override suspend fun reorderTasks(
+        childId: String,
+        dueDate: String,
+        taskIds: List<String>
+    ): Result<Unit> = runCatching {
+        postgrest.rpc(
+            function = "reorder_tasks",
+            parameters = JsonObject(
+                mapOf(
+                    "p_child_id" to JsonPrimitive(childId),
+                    "p_due_date" to JsonPrimitive(dueDate),
+                    "p_task_ids" to JsonArray(taskIds.map(::JsonPrimitive))
+                )
+            )
+        )
+        Unit
+    }.onFailure {
+        if (it is CancellationException) throw it
+        Log.w(TAG, "更新任务排序失败 (${it.javaClass.simpleName})")
+    }.onSuccess {
+        taskRefreshEvents.tryEmit(Unit)
+    }
 }

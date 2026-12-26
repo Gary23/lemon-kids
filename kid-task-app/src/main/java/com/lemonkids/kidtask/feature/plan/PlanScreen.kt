@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.lemonkids.kidtask.feature.home.sortTasksByParentOrder
 import com.lemonkids.kidtask.ui.theme.Cream
 import com.lemonkids.kidtask.ui.theme.InkBrown
 import com.lemonkids.kidtask.ui.theme.Lavender
@@ -98,7 +99,7 @@ fun buildFutureDateGroups(tasks: List<Task>, today: LocalDate): List<DateGroup> 
         DateGroup(
             date = date.toString(),
             display = "${date.year}年${date.monthValue}月${date.dayOfMonth}日计划",
-            tasks = dayTasks.sortedWith(compareBy<Task> { it.dueTime ?: "" }.thenBy { it.title })
+            tasks = sortTasksByParentOrder(dayTasks)
                 .map { PlanTaskItem(it.id, it.title, it.rewardPoints, it.dueTime, it.status) }
         )
     }

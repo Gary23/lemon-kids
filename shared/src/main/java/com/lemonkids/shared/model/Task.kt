@@ -33,6 +33,8 @@ data class Task(
     @SerialName("completed_at") val completedAt: String? = null,
     @SerialName("verified_at") val verifiedAt: String? = null,
     @SerialName("deleted_at") val deletedAt: String? = null,
+    /** 同孩子当日任务展示顺序（从 0 开始升序）；旧数据反序列化默认 0。 */
+    @SerialName("sort_order") val sortOrder: Int = 0,
     @SerialName("created_at") val createdAt: String = ""
 )
 
