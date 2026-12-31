@@ -66,6 +66,7 @@ class InputError extends Error {
 async function supabase(config, path, options = {}) {
   const response = await fetch(`${config.supabaseUrl}/rest/v1/${path}`, {
     ...options,
+    signal: AbortSignal.timeout(15000),
     headers: {
       apikey: config.supabaseServiceRoleKey,
       Authorization: `Bearer ${config.supabaseServiceRoleKey}`,
@@ -107,22 +108,25 @@ async function generatePhoneticAssets(config, limit) {
   });
   const result = { claimed: (assets || []).length, ready: 0, failed: 0 };
   for (const asset of assets || []) {
+    const claim = { p_asset_id: asset.id, p_claim_token: asset.claim_token };
     try {
-      await supabase(config, 'rpc/complete_literacy_phonetic_asset', {
+      if (!claim.p_claim_token) throw new Error('缺少领取令牌');
+      const accepted = await supabase(config, 'rpc/complete_literacy_phonetic_asset', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          p_asset_id: asset.id,
-          p_phoneme_tokens: phonemesForText(asset.item_text),
-          p_generator_version: 'pinyin-pro-3.27.0'
-        })
+        body: JSON.stringify({ ...claim, p_phoneme_tokens: phonemesForText(asset.item_text), p_generator_version: 'pinyin-pro-3.27.0' })
       });
-      result.ready += 1;
+      if (accepted === true) result.ready++;
     } catch (error) {
-      await supabase(config, 'rpc/fail_literacy_phonetic_asset', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ p_asset_id: asset.id, p_reason: String(error.message || error).slice(0, 1000) })
-      });
-      result.failed += 1;
+      console.warn('音素处理失败', { id: asset.id, reason: error.name });
+      try {
+        if (claim.p_claim_token) await supabase(config, 'rpc/fail_literacy_phonetic_asset', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...claim, p_reason: String(error.message || error).slice(0, 1000) })
+        });
+      } catch (writeError) {
+        console.warn('音素失败状态待超时回收', { id: asset.id, reason: writeError.name });
+      }
+      result.failed++;
     }
   }
   return result;

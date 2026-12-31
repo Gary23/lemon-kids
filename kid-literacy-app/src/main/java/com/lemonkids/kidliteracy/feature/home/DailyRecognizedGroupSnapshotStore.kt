@@ -34,7 +34,10 @@ class DailyRecognizedGroupSnapshotStore internal constructor(
     )
     private val json = Json { ignoreUnknownKeys = true }
 
-    fun getToday(childId: String): List<LiteracyCharacterGroup>? {
+    fun getToday(childId: String): List<LiteracyCharacterGroup>? =
+        readTodaySnapshot(childId)?.toGroups()
+
+    private fun readTodaySnapshot(childId: String): DailyRecognizedGroupSnapshot? {
         if (childId.isBlank()) return null
         val snapshot = read(childId) ?: return null
         val today = todayProvider().toString()
@@ -43,7 +46,11 @@ class DailyRecognizedGroupSnapshotStore internal constructor(
             clearToday(childId)
             return null
         }
-        return snapshot.groups
+        return snapshot
+    }
+
+    private fun DailyRecognizedGroupSnapshot.toGroups(): List<LiteracyCharacterGroup>? =
+        groups
             .sortedBy { it.groupNumber }
             .mapNotNull { entry ->
                 if (entry.characters.isEmpty()) return@mapNotNull null
@@ -60,9 +67,20 @@ class DailyRecognizedGroupSnapshotStore internal constructor(
                 )
             }
             .takeIf { it.isNotEmpty() }
-    }
 
-    fun replaceToday(childId: String, groups: List<LiteracyCharacterGroup>) {
+    internal fun preservesOrder(childId: String) = read(childId)?.let {
+        it.date == todayProvider().toString() && it.preserveOrder
+    } == true
+
+    fun replaceToday(childId: String, groups: List<LiteracyCharacterGroup>, preserveOrder: Boolean = false) =
+        replaceForDate(childId, todayProvider().toString(), groups, preserveOrder)
+
+    internal fun replaceForDate(
+        childId: String,
+        date: String,
+        groups: List<LiteracyCharacterGroup>,
+        preserveOrder: Boolean = false
+    ) {
         if (childId.isBlank()) return
         val knownGroups = groups.filter { it.isKnown && it.recognizedCharacters.isNotEmpty() }
         if (knownGroups.isEmpty()) {
@@ -70,7 +88,8 @@ class DailyRecognizedGroupSnapshotStore internal constructor(
             return
         }
         val snapshot = DailyRecognizedGroupSnapshot(
-            date = todayProvider().toString(),
+            date = date,
+            preserveOrder = preserveOrder,
             groups = knownGroups.map { group ->
                 DailyRecognizedGroupEntry(
                     groupNumber = group.groupNumber,
@@ -88,12 +107,16 @@ class DailyRecognizedGroupSnapshotStore internal constructor(
         preferences.edit().remove(key(childId)).apply()
     }
 
-    /**
-     * “已认识的字”页面将某字存库（物理删除）后，从当日快照移除该字而不破坏其余字的分组锁定。
-     */
-    fun removeCharacter(childId: String, recognizedCharacterId: String) {
-        if (childId.isBlank() || recognizedCharacterId.isBlank()) return
-        val existing = getToday(childId) ?: return
+    /** 命中当日快照时，按裁剪前的分组判定完成态，并保留已锁定的分组顺序。 */
+    fun removeCharacter(
+        childId: String,
+        recognizedCharacterId: String,
+        hasCompletedBeforeRemoval: (List<LiteracyCharacterGroup>) -> Boolean = { false }
+    ) {
+        if (recognizedCharacterId.isBlank()) return
+        val snapshot = readTodaySnapshot(childId) ?: return
+        val existing = snapshot.toGroups() ?: return
+        if (existing.none { group -> group.recognizedCharacters.any { it.id == recognizedCharacterId } }) return
         val updated = existing.mapNotNull { group ->
             val remaining = group.recognizedCharacters.filterNot { it.id == recognizedCharacterId }
             remaining.takeIf { it.isNotEmpty() }?.let {
@@ -106,7 +129,8 @@ class DailyRecognizedGroupSnapshotStore internal constructor(
         if (updated.isEmpty()) {
             clearToday(childId)
         } else {
-            replaceToday(childId, updated)
+            val hasCompleted = hasCompletedBeforeRemoval(existing)
+            replaceForDate(childId, snapshot.date, updated, snapshot.preserveOrder || hasCompleted)
         }
     }
 
@@ -130,6 +154,7 @@ class DailyRecognizedGroupSnapshotStore internal constructor(
 @Serializable
 data class DailyRecognizedGroupSnapshot(
     val date: String,
+    val preserveOrder: Boolean = false,
     val groups: List<DailyRecognizedGroupEntry>
 )
 

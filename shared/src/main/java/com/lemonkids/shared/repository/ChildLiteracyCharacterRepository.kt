@@ -15,6 +15,7 @@ interface ChildLiteracyCharacterRepository {
      */
     suspend fun getOrCreateTodayCharacters(
         childId: String,
-        preferredCharacterIds: List<String> = emptyList()
+        preferredCharacterIds: List<String> = emptyList(),
+        forceRebuildIfUnstarted: Boolean = false
     ): Result<List<ChildLiteracyCharacter>>
 }

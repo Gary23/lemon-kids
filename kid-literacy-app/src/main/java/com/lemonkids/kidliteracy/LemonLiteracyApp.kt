@@ -36,6 +36,8 @@ import android.speech.tts.UtteranceProgressListener
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.sizeIn
+import com.lemonkids.kidliteracy.feature.recognized.MoveRecognizedToPendingDialog
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -329,6 +331,12 @@ fun LemonLiteracyApp(
         return
     }
 
+    val recognizedViewModel: RecognizedCharactersViewModel = hiltViewModel()
+    LaunchedEffect(authState.currentUser?.uid, authState.isLoggedIn, authState.requiresSessionRecovery) {
+        val child = authState.currentUser?.uid.orEmpty()
+        if (!authState.isLoggedIn && !authState.requiresSessionRecovery) recognizedViewModel.reset()
+        else if (child.isNotBlank() && recognizedViewModel.uiState.value.childId != child) recognizedViewModel.reset(child)
+    }
     if (!authState.isLoggedIn) {
         BindingCodeScreen(
             // 任务码是儿童应用的共享绑定码，允许在任务、认字应用的多个设备登录。
@@ -456,7 +464,7 @@ private fun BindingLoadingScreen() {
 
 @Composable
 private fun LiteracyContent(childName: String, avatarUrl: String?, userId: String) {
-    var page by remember { mutableStateOf(Page.HOME) }
+    var page by remember(userId) { mutableStateOf(Page.HOME) }
     var recordingTarget by remember { mutableStateOf<ReadingTarget?>(null) }
     var pendingRecordingTarget by remember { mutableStateOf<ReadingTarget?>(null) }
     var selectedStudyCharacter by remember { mutableStateOf<SelectedStudyCharacter?>(null) }
@@ -466,13 +474,26 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
     val homeViewModel: LiteracyHomeViewModel = hiltViewModel()
     val readingEvaluationViewModel: ReadingEvaluationViewModel = hiltViewModel()
     val homeState by homeViewModel.uiState.collectAsState()
+    val recognizedViewModel: RecognizedCharactersViewModel = hiltViewModel()
+    val recognizedState by recognizedViewModel.uiState.collectAsState()
+    // 即使存库请求期间已离开列表，成功事件仍要同步到首页。
+    LaunchedEffect(recognizedState.removal, userId) {
+        recognizedState.removal?.let { event ->
+            if (recognizedViewModel.consumeRemoval(event, userId)) {
+                homeViewModel.onRecognizedCharacterArchived(userId, event.card.id)
+                homeViewModel.load(userId)
+                notice = event.message
+            }
+        }
+    }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val practiceProgressStore = remember(context, userId) { LiteracyPracticeProgressStore(context, userId) }
     val dailyTaskSnapshotStore = remember(context) { DailyLiteracyTaskSnapshotStore(context) }
     var practiceProgress by remember(userId) { mutableStateOf(practiceProgressStore.snapshot()) }
-    var completedTaskCharacterIds by remember(userId) { mutableStateOf(emptySet<String>()) }
-    var completingTaskCharacterIds by remember(userId) { mutableStateOf(emptySet<String>()) }
+    val taskDay = homeState.groups.firstOrNull { !it.isKnown }?.taskDate
+    var completedTaskCharacterIds by remember(userId, taskDay) { mutableStateOf(emptySet<String>()) }
+    var completingTaskCharacterIds by remember(userId, taskDay) { mutableStateOf(emptySet<String>()) }
     var readingEvalMode by remember(userId) { mutableStateOf("blind_llm") }
     LaunchedEffect(userId) {
         readingEvalMode = readingEvaluationViewModel.resolveReadingEvalMode()
@@ -483,10 +504,11 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
             homeState.groups.any { literacyCharacterId in it.completedCharacterIds }
 
     fun completeCharacterIfReady(character: ChildLiteracyCharacter) {
-        if (!character.isPendingPracticeComplete(practiceProgress) ||
+        if (taskDay != chinaTodayDate() || !character.isPendingPracticeComplete(practiceProgress) ||
             isTaskCharacterCompleted(character.id) ||
             character.id in completingTaskCharacterIds
         ) return
+        val date = chinaTodayDate()
         completingTaskCharacterIds = completingTaskCharacterIds + character.id
         scope.launch {
             readingEvaluationViewModel.completeLiteracyCharacter(
@@ -494,8 +516,9 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                 hasCharacterAudioPointRead = practiceProgressStore.hasCharacterAudioPointRead(character.id)
             )
                 .onSuccess {
-                    completedTaskCharacterIds = completedTaskCharacterIds + character.id
                     completingTaskCharacterIds = completingTaskCharacterIds - character.id
+                    if (date != chinaTodayDate()) return@onSuccess homeViewModel.load(userId)
+                    completedTaskCharacterIds = completedTaskCharacterIds + character.id
                     readingEvaluationViewModel.invalidateEvaluationCacheForCharacter(character.id)
                     dailyTaskSnapshotStore.markCompleted(userId, character.id)
                     practiceProgressStore.clearCharacter(character.id)
@@ -506,7 +529,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                 }
                 .onFailure {
                     completingTaskCharacterIds = completingTaskCharacterIds - character.id
-                    notice = "这一字已经读完，联网后会自动完成收录"
+                    notice = if (it.message?.contains("今日分组") == true) it.message else "这一字已经读完，联网后会自动完成收录"
                 }
         }
     }
@@ -517,12 +540,14 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
         if (target.contentSource == ReadingContentSource.TASK && isTaskCharacterCompleted(target.literacyCharacterId)) {
             return target.requiredCorrectReadings()
         }
+        val date = chinaTodayDate()
         val updatedCorrectReadings = practiceProgressStore.recordCorrectReadings(target, correctReadings)
         practiceProgress = practiceProgressStore.snapshot()
         // 本地写入已完成；上传只在协程中静默执行，绝不能阻塞孩子开始下一轮朗读。
         scope.launch {
             readingEvaluationViewModel.syncPracticeProgress(target, updatedCorrectReadings)
                 .onSuccess { confirmedCount ->
+                    if (date != chinaTodayDate()) return@onSuccess
                     practiceProgressStore.mergeRemoteProgress(
                         mapOf(target.practiceProgressSyncKey() to confirmedCount),
                         listOf(target)
@@ -531,6 +556,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                     practiceProgress = practiceProgressStore.snapshot()
                 }
                 .onFailure { error ->
+                    if (error.message?.contains("今日分组") == true) notice = error.message
                     android.util.Log.w("LiteracyProgress", "朗读进度将在稍后重试上传", error)
                 }
         }
@@ -544,11 +570,13 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
 
     suspend fun passCharacter(card: LiteracyCard): Result<Unit> {
         // 先持久化点击前状态；审计写入失败时不改变本地学习进度，便于家长稍后重试。
+        val date = chinaTodayDate()
         return readingEvaluationViewModel.recordParentPass(
             literacyCharacterId = card.literacyCharacterId,
             contentSource = card.contentSource,
             starSnapshot = card.parentPassStarSnapshot()
         ).onSuccess {
+            if (date != chinaTodayDate()) return@onSuccess homeViewModel.load(userId)
             practiceProgressStore.markAllCorrectReadings(card.practiceTargets())
             practiceProgress = practiceProgressStore.snapshot()
             if (card.contentSource == ReadingContentSource.TASK) {
@@ -707,21 +735,27 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
         val batchId = "${homeState.dataVersion}:" + homeState.groups.joinToString(separator = "#") { group ->
             listOf(group.type.name, group.groupNumber.toString(), group.characters.joinToString("")).joinToString(":")
         }
-        if (homeState.groups.isNotEmpty()) {
+        val date = chinaTodayDate()
+        if (homeState.groupConflict) notice = "今日分组已变化，已保留本机进度，请重新加载"
+        if (homeState.groups.isNotEmpty() || practiceProgressStore.pendingTargets().isNotEmpty()) {
             readingEvaluationViewModel.beginDailyEvaluationCache(userId, batchId)
             // 首页静默预热一份可供所有项目复用的短期腾讯凭证。
             readingEvaluationViewModel.beginPageCredentials()
 
-            val targets = homeState.groups.flatMap(LiteracyCharacterGroup::practiceTargetsForSync)
+            val targets = (homeState.groups.flatMap(LiteracyCharacterGroup::practiceTargetsForSync) +
+                practiceProgressStore.pendingTargets()).distinctBy { it.practiceProgressKey() }
             readingEvaluationViewModel.prefetchPointReadingAudio(targets, literacyAudioPlayer.cache)
             val syncedSuccessfully = if (homeState.remotePracticeProgressSynced) {
                 true
             } else {
                 readingEvaluationViewModel.loadPracticeProgress()
                     .onSuccess { remoteProgress ->
+                        if (date != chinaTodayDate()) return@onSuccess
                         practiceProgressStore.applyRemoteProgressReset(
                             remoteProgress.resets.associate { it.syncKey() to it.correctReadings },
-                            targets
+                            targets, remoteProgress.resets.mapNotNull { item ->
+                                item.resetAtMillis?.let { item.syncKey() to it }
+                            }.toMap()
                         )
                         practiceProgressStore.mergeRemoteProgress(
                             remoteProgress.progress.associate { it.syncKey() to it.correctReadings },
@@ -735,27 +769,29 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                     }
                     .isSuccess
             }
-            if (syncedSuccessfully) {
-                // 离线时留下的记录在首页恢复网络后静默补传；只重试当前首页仍存在的项目。
+            if (syncedSuccessfully && date == chinaTodayDate()) {
                 practiceProgressStore.queueExistingProgressForSync()
-                val targetsByProgressKey = targets.associateBy(ReadingTarget::practiceProgressKey)
-                practiceProgressStore.pendingProgress().forEach { (progressKey, count) ->
-                    targetsByProgressKey[progressKey]?.let { target ->
-                        scope.launch {
-                            readingEvaluationViewModel.syncPracticeProgress(target, count)
-                                .onSuccess { confirmedCount ->
-                                    practiceProgressStore.mergeRemoteProgress(
-                                        mapOf(target.practiceProgressSyncKey() to confirmedCount),
-                                        listOf(target)
-                                    )
-                                    practiceProgressStore.markProgressSynced(progressKey, confirmedCount)
-                                    practiceProgress = practiceProgressStore.snapshot()
-                                }
-                                .onFailure { error ->
-                                    android.util.Log.w("LiteracyProgress", "待上传朗读进度同步失败", error)
-                                }
+                var restored = false
+                val byKey = targets.associateBy(ReadingTarget::practiceProgressKey)
+                for ((key, count) in practiceProgressStore.pendingProgress()) {
+                    val target = byKey[key] ?: continue
+                    if (date != chinaTodayDate()) break
+                    if (!practiceProgressStore.isPending(key, count)) continue
+                    readingEvaluationViewModel.syncPracticeProgress(target, count)
+                        .onSuccess { confirmed ->
+                            if (date != chinaTodayDate()) return@onSuccess
+                            practiceProgressStore.mergeRemoteProgress(mapOf(target.practiceProgressSyncKey() to confirmed), listOf(target))
+                            practiceProgressStore.markProgressSynced(key, confirmed)
+                            if (confirmed >= count && target.contentSource == ReadingContentSource.TASK) restored = true
                         }
-                    }
+                        .onFailure { error ->
+                            if (error.message?.contains("今日分组") == true) notice = error.message
+                        }
+                }
+                practiceProgress = practiceProgressStore.snapshot()
+                if (restored && homeState.groupConflict) homeViewModel.load(userId)
+                else if (date == chinaTodayDate()) {
+                    homeState.groups.flatMap { it.learningCharacters }.forEach(::completeCharacterIfReady)
                 }
             }
         }
@@ -837,18 +873,17 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
         return firstId?.let { SelectedStudyCharacter(firstGroup, it) }
     }
 
-    // 进入今日认字页或分组刷新后，自动确保右侧朗读舞台选中一个有效汉字。
+    // 两种评测模式都只使用当前组，组内删除后不得回退到旧卡。
+    val currentSelection = selectedStudyCharacter?.let { selected ->
+        homeState.groups.firstOrNull { group ->
+            group.type == selected.group.type && group.groupNumber == selected.group.groupNumber &&
+                (if (group.isKnown) group.recognizedCharacters.any { it.id == selected.characterId }
+                 else group.learningCharacters.any { it.id == selected.characterId })
+        }?.let { SelectedStudyCharacter(it, selected.characterId) }
+    }
     LaunchedEffect(page, homeState.groups) {
-        if (page == Page.STUDY && homeState.groups.isNotEmpty()) {
-            val current = selectedStudyCharacter
-            val stillExists = current != null && homeState.groups.any { g ->
-                if (g.isKnown) g.recognizedCharacters.any { it.id == current.characterId }
-                else g.learningCharacters.any { it.id == current.characterId }
-            }
-            if (!stillExists) {
-                selectedStudyCharacter = findNextUncompletedSelection(homeState.groups)
-            }
-        }
+        selectedStudyCharacter = currentSelection ?: if (page == Page.STUDY)
+            findNextUncompletedSelection(homeState.groups) else null
     }
 
     GardenPageScaffold(R.drawable.zootopia_city_bg, sceneAlignment = Alignment.Center) {
@@ -875,12 +910,9 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                     onReplayVictory = if (missionSnapshot.isAllCompleted) ::openVictoryCelebration else null
                 )
                 Page.STUDY -> {
-                    val activeSelection = selectedStudyCharacter ?: findNextUncompletedSelection(homeState.groups)
+                    val activeSelection = currentSelection ?: findNextUncompletedSelection(homeState.groups)
                     val activeCard: LiteracyCard? = activeSelection?.let { sel ->
-                        val grp = homeState.groups.firstOrNull { g ->
-                            if (g.isKnown) g.recognizedCharacters.any { it.id == sel.characterId }
-                            else g.learningCharacters.any { it.id == sel.characterId }
-                        } ?: sel.group
+                        val grp = sel.group
                         if (grp.isKnown) {
                             grp.recognizedCharacters
                                 .firstOrNull { it.id == sel.characterId }
@@ -913,7 +945,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                         },
                         onRefresh = {
                             pendingAutoListenCharacterId = null
-                            homeViewModel.load(userId)
+                            homeViewModel.refresh(userId)
                         },
                         onReplayVictory = if (missionSnapshot.isAllCompleted) ::openVictoryCelebration else null,
                         onSelectCharacter = { group, index ->
@@ -1041,17 +1073,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
                 Page.KNOWN -> KnownScreen(
                     userId = userId,
                     onBack = { page = Page.HOME },
-                    onArchive = { character ->
-                        readingEvaluationViewModel.archiveRecognizedCharacter(character.id)
-                    },
-                    onArchived = { character ->
-                        // 存库会物理删除该已认识记录，先从当日已认识快照剔除再刷新首页，
-                        // 避免锁定分支继续展示已存库的汉字。
-                        homeViewModel.onRecognizedCharacterArchived(userId, character.id)
-                        // 参数获取时机：“已认识的字”存库成功后刷新首页分组。
-                        homeViewModel.load(userId)
-                        notice = "${character.character} 已存入字库"
-                    },
+                    viewModel = recognizedViewModel,
                     onNotice = { notice = it }
                 )
                 Page.PENDING -> PendingCharactersScreen(userId = userId, onBack = { page = Page.HOME })
@@ -1123,7 +1145,7 @@ private fun LiteracyContent(childName: String, avatarUrl: String?, userId: Strin
     }
     // 仅在旧 legacy_soe 回退模式下保留弹窗式学习卡；默认千问模式已在 Page.STUDY 右侧直接内嵌舞台。
     if (page == Page.STUDY && readingEvalMode == "legacy_soe") {
-        selectedStudyCharacter?.let { selection ->
+        currentSelection?.let { selection ->
             val group = selection.group
             val card = if (group.isKnown) {
                 group.recognizedCharacters
@@ -4653,16 +4675,16 @@ private fun ProfileMenuCard(menu: GardenMenu, modifier: Modifier) {
 private fun KnownScreen(
     userId: String,
     onBack: () -> Unit,
-    onArchive: suspend (RecognizedCharacter) -> Result<Unit>,
-    onArchived: (RecognizedCharacter) -> Unit,
     onNotice: (String) -> Unit,
     viewModel: RecognizedCharactersViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
-    val coroutineScope = rememberCoroutineScope()
-    var archivingCharacterIds by remember { mutableStateOf(emptySet<String>()) }
-    var archiveConfirmationCharacter by remember { mutableStateOf<RecognizedCharacter?>(null) }
     LaunchedEffect(userId) { viewModel.load(userId) }
+    if (state.childId != userId) return
+    state.move?.let { dialog ->
+        MoveRecognizedToPendingDialog(dialog, viewModel::editMove, viewModel::generateMove,
+            viewModel::submitMove, viewModel::dismissMoveDialog)
+    }
     LaunchedEffect(state.topNotice) {
         state.topNotice?.let {
             onNotice(it)
@@ -4701,8 +4723,8 @@ private fun KnownScreen(
             }
         }
     }
-    archiveConfirmationCharacter?.let { character ->
-        Dialog(onDismissRequest = { archiveConfirmationCharacter = null }) {
+    state.archiveConfirmation?.let { character ->
+        Dialog(onDismissRequest = viewModel::dismissArchive) {
             Surface(shape = RoundedCornerShape(22.dp), color = Color.White) {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()).padding(22.dp),
@@ -4717,27 +4739,9 @@ private fun KnownScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
                     ) {
-                        TextButton(onClick = { archiveConfirmationCharacter = null }) { Text("取消") }
+                        TextButton(onClick = viewModel::dismissArchive) { Text("取消") }
                         Button(
-                            onClick = {
-                                if (character.id.isBlank() || character.id in archivingCharacterIds) {
-                                    archiveConfirmationCharacter = null
-                                    return@Button
-                                }
-                                archiveConfirmationCharacter = null
-                                archivingCharacterIds = archivingCharacterIds + character.id
-                                coroutineScope.launch {
-                                    onArchive(character)
-                                        .onSuccess {
-                                            viewModel.removeCharacter(character.id)
-                                            onArchived(character)
-                                        }
-                                        .onFailure { error ->
-                                            onNotice(error.message ?: "存入字库失败，请稍后重试")
-                                        }
-                                    archivingCharacterIds = archivingCharacterIds - character.id
-                                }
-                            },
+                            onClick = viewModel::archive,
                             colors = ButtonDefaults.buttonColors(containerColor = Leaf)
                         ) { Text("确认存库") }
                     }
@@ -4748,13 +4752,7 @@ private fun KnownScreen(
 
     BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
     val contentWidth = maxWidth.coerceAtMost(980.dp * LocalGardenLayoutScale.current)
-    val effectiveWidth = contentWidth / LocalDensity.current.fontScale.coerceAtLeast(1f)
-    val columns = when {
-        effectiveWidth >= 860.dp -> 4
-        effectiveWidth >= 640.dp -> 3
-        effectiveWidth >= 440.dp -> 2
-        else -> 1
-    }
+    val columns = recognizedGridColumns(contentWidth.value, LocalDensity.current.fontScale)
     LazyVerticalGrid(columns = GridCells.Fixed(columns), modifier = Modifier.width(contentWidth).fillMaxHeight(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -4768,13 +4766,13 @@ private fun KnownScreen(
         }
         else items(state.characters, key = { it.id.ifBlank { it.character } }) { character ->
             RecognizedCharacterCard(character,
-                isArchiving = character.id in archivingCharacterIds,
+                isArchiving = state.archivingId == character.id,
+                enabled = !state.occupied,
                 isTopping = state.toppingCharacterId == character.id,
                 onDetails = { viewModel.showPhonetics(character) },
                 onTop = { viewModel.topCharacter(character) },
-                onArchive = {
-                    if (character.id.isNotBlank() && character.id !in archivingCharacterIds) archiveConfirmationCharacter = character
-                })
+                onArchive = { viewModel.confirmArchive(character) },
+                onPending = { viewModel.openMove(character) })
         }
         item(span = { GridItemSpan(maxLineSpan) }) {
             Text("每个汉字，都是一份成长", color = Ink, modifier = Modifier.fillMaxWidth().padding(12.dp), textAlign = TextAlign.Center)
@@ -4798,14 +4796,23 @@ private fun BackHeader(title: String, subtitle: String, onBack: () -> Unit,
         }, count = count, compactActionRightAligned = title == "帮助过的内容", action = action)
 }
 
+internal fun recognizedGridColumns(widthDp: Float, fontScale: Float): Int = when {
+    widthDp / fontScale.coerceAtLeast(1f) >= 860f -> 4
+    widthDp / fontScale.coerceAtLeast(1f) >= 640f -> 3
+    widthDp / fontScale.coerceAtLeast(1f) >= 440f -> 2
+    else -> 1
+}
+
 @Composable
-private fun RecognizedCharacterCard(
+internal fun RecognizedCharacterCard(
     character: RecognizedCharacter,
     isArchiving: Boolean,
     isTopping: Boolean,
+    enabled: Boolean,
     onDetails: () -> Unit,
     onTop: () -> Unit,
-    onArchive: () -> Unit
+    onArchive: () -> Unit,
+    onPending: () -> Unit
 ) {
     Surface(Modifier.fillMaxWidth(), shape = RoundedCornerShape(20.dp), color = Color.White.copy(alpha = 0.72f),
         border = androidx.compose.foundation.BorderStroke(2.dp, Color.White.copy(alpha = 0.92f)), shadowElevation = 0.dp) {
@@ -4814,18 +4821,39 @@ private fun RecognizedCharacterCard(
                 GardenCharacterTile(character.character, Modifier.size(64.dp * LocalGardenLayoutScale.current), fontSize = 42.sp * LocalGardenLayoutScale.current)
                 Text("收录于\n${formatRecognizedDateInChina(character.recognizedAt)}", color = Color(0xFF687D9F), fontSize = 13.sp)
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Button(onClick = onDetails, enabled = !isArchiving && !isTopping, modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = Sky), contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) { Text("查看", fontSize = 14.sp) }
-                Button(onClick = onTop, enabled = !isArchiving && !isTopping, modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = Wheat, contentColor = Ink), contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
-                    if (isTopping) CircularProgressIndicator(Modifier.size(18.dp), color = Ink) else Text("置顶", fontSize = 14.sp)
-                }
-                Button(onClick = onArchive, enabled = !isArchiving && !isTopping, modifier = Modifier.weight(1f),
-                    colors = ButtonDefaults.buttonColors(containerColor = Leaf), contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
-                    if (isArchiving) CircularProgressIndicator(Modifier.size(18.dp), color = Color.White) else Text("存库", fontSize = 14.sp)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val active = enabled && !isArchiving && !isTopping
+                Column(Modifier.horizontalScroll(rememberScrollState()).width(maxOf(104.dp, maxWidth)),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RecognizedCardActionButton("查看", Sky, Color.White, active, false, onDetails,
+                            Modifier.weight(1f).testTag("recognized-action-details-${character.id}"))
+                        RecognizedCardActionButton("置顶", Wheat, Ink, active, isTopping, onTop,
+                            Modifier.weight(1f).testTag("recognized-action-top-${character.id}"))
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        RecognizedCardActionButton("存库", Leaf, Color.White, active, isArchiving, onArchive,
+                            Modifier.weight(1f).testTag("recognized-action-archive-${character.id}"))
+                        RecognizedCardActionButton("待认识", Color(0xFFFF8A2B), Color.White, active, false, onPending,
+                            Modifier.weight(1f).testTag("recognized-action-pending-${character.id}"))
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun RecognizedCardActionButton(
+    text: String, containerColor: Color, contentColor: Color, enabled: Boolean,
+    isLoading: Boolean, onClick: () -> Unit, modifier: Modifier
+) {
+    Box(modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).heightIn(min = 38.dp)
+            .background(containerColor, RoundedCornerShape(12.dp)), contentAlignment = Alignment.Center) {
+            if (isLoading) CircularProgressIndicator(Modifier.size(18.dp), color = contentColor)
+            else Text(text, color = contentColor, fontSize = 13.5.sp, textAlign = TextAlign.Center)
         }
     }
 }

@@ -133,8 +133,8 @@ test('家长通过会同步补满星级，撤销会按快照恢复并保留撤�
     path.resolve(__dirname, '../../../supabase/sql/20260920_literacy_parent_pass_records.sql'),
     'utf8'
   );
-  assert.match(source, /async function replacePracticeProgress/);
-  assert.match(source, /parentPassProgressEntries\(childId, target, snapshot, true\)/);
+  assert.match(source, /rpc\/apply_literacy_parent_pass/);
+  assert.doesNotMatch(source, /child_literacy_practice_progress\?on_conflict/);
   assert.match(source, /body\.action === 'undo_parent_pass'/);
   assert.match(source, /parentPassProgressEntries\(childId, target, snapshot, false\)/);
   assert.match(source, /loadParentPassProgressResets/);

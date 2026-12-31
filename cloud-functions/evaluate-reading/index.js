@@ -122,12 +122,121 @@ function requirePhoneticBackfillKey(event) {
 }
 
 class HttpError extends Error {
-  constructor(statusCode, message) { super(message); this.statusCode = statusCode; }
+  constructor(statusCode, message, businessCode) { super(message); this.statusCode = statusCode; this.businessCode = businessCode; }
 }
 
-async function supabase(path, options = {}) {
+const businessCodes = new Set([
+  'RECOGNIZED_NOT_FOUND', 'PENDING_CONFLICT', 'INVALID_CONTENT',
+  'GENERATION_INCOMPLETE', 'DAILY_GROUP_CHANGED', 'INTERNAL_ERROR'
+]);
+
+function requestTimeout(deadline) {
+  const remaining = Math.min(SUPABASE_REQUEST_TIMEOUT_MILLIS, deadline - Date.now());
+  if (remaining <= 0) throw new HttpError(504, '请求超时，请稍后重试');
+  return remaining;
+}
+
+function missingRecognized() {
+  return new HttpError(404, '该字已不在已认识列表中，请刷新', 'RECOGNIZED_NOT_FOUND');
+}
+
+function pendingConflict() {
+  return new HttpError(409, '该字已在待认识列表中，无需重复添加', 'PENDING_CONFLICT');
+}
+
+function postJson(body) {
+  return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+}
+
+async function recognizedToPending(childId, body, preview, start) {
+  const deadline = start + (preview ? 89000 : 20000);
+  const id = requireUuid(body.recognizedCharacterId, 'recognizedCharacterId').toLowerCase();
+  const rows = await supabase(`recognized_characters?id=eq.${id}&child_id=eq.${encodeURIComponent(childId)}&select=id,family_id,character&limit=1`, {}, deadline);
+  if (Array.isArray(rows) && !rows.length) throw missingRecognized();
+  if (!Array.isArray(rows) || rows.length !== 1 || rows[0]?.id !== id) throw new Error('原卡查询结果异常');
+  const { character, family_id: familyId } = rows[0];
+  if (typeof character !== 'string' || !/^[一-鿿]$/.test(character) || (!preview && !familyId)) {
+    throw new HttpError(400, '原卡信息不完整，请刷新', 'INVALID_CONTENT');
+  }
+  const [allowed, pending] = await Promise.all([
+    loadKnownCharacterSet(childId, deadline),
+    supabase(`child_literacy_characters?child_id=eq.${encodeURIComponent(childId)}&character=eq.${encodeURIComponent(character)}&learned_at=is.null&select=id&limit=1`, {}, deadline)
+  ]);
+  if (!Array.isArray(pending)) throw new Error('待认识查询异常');
+  if (pending.length) throw pendingConflict();
+  allowed.add(character);
+  if (preview) {
+    try {
+      const tasks = await generateWithDeepSeek([character], allowed, deadline);
+      if (tasks?.length !== 1 || tasks[0]?.character !== character ||
+          ![1, 2].includes(tasks[0].words?.length) || !tasks[0].sentence?.text) throw new Error('生成不完整');
+      console.info('转待认识预览', { quality: literacyTaskQualitySummary(tasks) });
+      return response(200, { status: 'previewed', preview: { recognizedCharacterId: id, task: tasks[0] } });
+    } catch (error) {
+      if (error instanceof HttpError && error.statusCode !== 422) throw new HttpError(error.statusCode, '生成服务暂不可用，请稍后重试');
+      throw new HttpError(422, '未能生成完整词句，请稍后重试', 'GENERATION_INCOMPLETE');
+    }
+  }
+  let task;
+  try {
+    [task] = validateGeneratedTasks({ items: [{ character, words: body.words, sentence: body.sentence }] },
+      [character], allowed, { allowOutOfLibraryWords: true });
+  } catch (error) {
+    throw new HttpError(400, error.message, 'INVALID_CONTENT');
+  }
+  let row;
+  try {
+    const result = await supabase('rpc/move_recognized_character_to_pending_with_phonetic_assets', postJson({
+      p_child_id: childId, p_family_id: familyId, p_recognized_character_id: id,
+      p_words: task.words, p_sentences: [task.sentence]
+    }), deadline);
+    row = result?.[0];
+    if (!Array.isArray(result) || result.length !== 1 || row?.deleted_recognized_id !== id ||
+        row.character !== character || !Number.isInteger(row.sort_order)) throw new Error('转入响应身份不匹配');
+    requireUuid(row.id, 'id');
+  } catch (error) {
+    if (error.pgCode === 'P0002' && error.pgMessage === 'RECOGNIZED_CHARACTER_NOT_FOUND') throw missingRecognized();
+    if (error.pgCode === '23505' && (error.pgMessage === 'PENDING_CHARACTER_ALREADY_EXISTS' ||
+        /"child_literacy_characters_child_unlearned_character_key"/.test(error.pgMessage))) throw pendingConflict();
+    if (error.pgCode === '22023') throw new HttpError(400, '词句格式不正确，请检查后重试', 'INVALID_CONTENT');
+    if (error.businessCode === 'DAILY_GROUP_CHANGED') throw error;
+    throw new HttpError(500, '添加到待认识失败，请稍后重试', 'INTERNAL_ERROR');
+  }
+  const postDeadline = Math.min(start + 24000, Date.now() + 4000);
+  let phoneticGeneration;
+  let ready = false;
+  try {
+    const claimed = await supabase('rpc/claim_literacy_phonetic_assets_for_character', postJson({
+      p_content_source: 'pending', p_literacy_character_id: row.id
+    }), postDeadline);
+    await processPhoneticAssets(claimed, postDeadline);
+    const assets = await supabase(`literacy_phonetic_assets?content_source=eq.pending&literacy_character_id=eq.${row.id}&select=*`, {}, postDeadline);
+    const expected = new Map(task.words.map((word, i) => ['word:' + i, word.text]));
+    expected.set('sentence:0', task.sentence.text);
+    phoneticGeneration = { ready: 0, failed: 0 };
+    for (const asset of assets) {
+      const key = asset.item_type + ':' + asset.item_index;
+      if (asset.status === 'failed') phoneticGeneration.failed++;
+      if (asset.status !== 'ready' || asset.content_source !== 'pending' || asset.literacy_character_id !== row.id ||
+          !Number.isInteger(asset.item_index) || !expected.has(key) || expected.get(key) !== asset.item_text?.trim()) continue;
+      normalizePhonemeTokens(asset.phoneme_tokens, expected.get(key));
+      expected.delete(key);
+      phoneticGeneration.ready++;
+    }
+    ready = expected.size === 0 && assets.length === task.words.length + 1 && Date.now() < postDeadline;
+  } catch (error) {
+    console.warn('转入后音素待重试', { id: row.id, reason: error.name });
+    phoneticGeneration = undefined;
+  }
+  return response(201, { status: 'moved_to_pending', moved: {
+    literacyCharacterId: row.id, deletedRecognizedCharacterId: id, character, sortOrder: row.sort_order
+  }, phoneticStatus: ready ? 'ready' : 'pending_retry', phoneticGeneration,
+  phoneticError: ready ? null : '发音标注暂未全部就绪' });
+}
+
+async function supabase(path, options = {}, deadline = Infinity) {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), SUPABASE_REQUEST_TIMEOUT_MILLIS);
+  const timeout = setTimeout(() => controller.abort(), requestTimeout(deadline));
   try {
     const result = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
       ...options,
@@ -138,7 +247,17 @@ async function supabase(path, options = {}) {
       },
       signal: controller.signal
     });
-    if (!result.ok) throw new Error(`Supabase ${result.status}: ${await result.text()}`);
+    if (!result.ok) {
+      const raw = await result.text();
+      const error = new Error(`Supabase ${result.status}: ${raw}`);
+      error.supabaseStatus = result.status;
+      try {
+        const pg = JSON.parse(raw);
+        Object.assign(error, { pgCode: pg.code, pgMessage: pg.message, pgDetails: pg.details });
+      } catch (_) { /* 保留非 JSON 网关响应的旧错误格式 */ }
+      if (error.pgMessage === 'DAILY_GROUP_CHANGED') throw new HttpError(409, '今日分组已变化，请重新加载', 'DAILY_GROUP_CHANGED');
+      throw error;
+    }
     if (result.status === 204) return null;
     const text = await result.text();
     return text ? JSON.parse(text) : null;
@@ -153,10 +272,10 @@ async function supabase(path, options = {}) {
   }
 }
 
-async function authenticatedChild(event) {
+async function authenticatedChild(event, deadline = Infinity) {
   const token = bearer(event);
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), SUPABASE_REQUEST_TIMEOUT_MILLIS);
+  const timeout = setTimeout(() => controller.abort(), requestTimeout(deadline));
   try {
     const result = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
       headers: { apikey: SUPABASE_SERVICE_ROLE_KEY, Authorization: `Bearer ${token}` },
@@ -195,18 +314,19 @@ function normalizeRequestedCharacters(value) {
   return characters;
 }
 
-async function loadKnownCharacterSet(childId) {
+async function loadKnownCharacterSet(childId, deadline = Infinity) {
   const knownCharacters = new Set();
   const pageSize = 1000;
   for (let offset = 0; ; offset += pageSize) {
     const rows = await supabase(
-      `known_characters?user_id=eq.${encodeURIComponent(childId)}&select=character&order=character.asc&offset=${offset}&limit=${pageSize}`
+      `known_characters?user_id=eq.${encodeURIComponent(childId)}&select=character&order=character.asc&offset=${offset}&limit=${pageSize}`, {}, deadline
     );
     for (const row of rows || []) {
       if (typeof row.character === 'string' && /^[\u4E00-\u9FFF]$/.test(row.character)) {
         knownCharacters.add(row.character);
       }
     }
+    if (!Array.isArray(rows) && deadline !== Infinity) throw new Error('字库查询异常');
     if (!Array.isArray(rows) || rows.length < pageSize) break;
   }
   return knownCharacters;
@@ -488,11 +608,11 @@ function literacyGenerationPrompt(requestedCharacters, allowedCharacters, previo
   ].filter(Boolean).join('\n');
 }
 
-async function generateWithDeepSeek(requestedCharacters, allowedCharacters) {
+async function generateWithDeepSeek(requestedCharacters, allowedCharacters, deadline = Infinity) {
   const apiKey = process.env.DEEPSEEK_API_KEY;
   if (!apiKey) throw new HttpError(503, '尚未配置 DeepSeek 服务，请联系管理员');
   const completedTasks = new Map();
-  const generationDeadline = Date.now() + DEEPSEEK_GENERATION_BUDGET_MILLIS;
+  const generationDeadline = Math.min(deadline, Date.now() + DEEPSEEK_GENERATION_BUDGET_MILLIS);
   async function requestTasks(characters, attempt, previousError = '', previousContent = '') {
     const remainingMillis = generationDeadline - Date.now();
     if (remainingMillis <= 0) {
@@ -922,20 +1042,30 @@ async function generatePhoneticAssets(limit = 50) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ p_limit: Math.max(1, Math.min(Number(limit) || 50, 50)) })
   });
+  return processPhoneticAssets(assets);
+}
+
+async function processPhoneticAssets(assets, deadline = Infinity) {
   const result = { ready: 0, failed: 0 };
   for (const asset of assets || []) {
+    const claim = { p_asset_id: asset.id, p_claim_token: asset.claim_token };
     try {
-      const tokens = phonemesForText(asset.item_text);
-      await supabase('rpc/complete_literacy_phonetic_asset', {
+      if (!claim.p_claim_token) throw new Error('缺少领取令牌');
+      const accepted = await supabase('rpc/complete_literacy_phonetic_asset', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ p_asset_id: asset.id, p_phoneme_tokens: tokens, p_generator_version: 'pinyin-pro-3.27.0' })
-      });
-      result.ready++;
+        body: JSON.stringify({ ...claim, p_phoneme_tokens: phonemesForText(asset.item_text), p_generator_version: 'pinyin-pro-3.27.0' })
+      }, deadline);
+      if (accepted === true) result.ready++;
     } catch (error) {
-      await supabase('rpc/fail_literacy_phonetic_asset', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ p_asset_id: asset.id, p_reason: String(error.message || error).slice(0, 1000) })
-      });
+      console.warn('音素处理失败', { id: asset.id, reason: error.name });
+      try {
+        if (claim.p_claim_token) await supabase('rpc/fail_literacy_phonetic_asset', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...claim, p_reason: String(error.message || error).slice(0, 1000) })
+        }, deadline);
+      } catch (writeError) {
+        console.warn('音素失败状态待超时回收', { id: asset.id, reason: writeError.name });
+      }
       result.failed++;
     }
   }
@@ -1397,25 +1527,12 @@ async function loadPracticeProgress(childId) {
   }));
 }
 
-/** 将“通过”或“撤销通过”产生的数值精确写入当天共享进度。普通朗读仍走取最大值的 RPC。 */
-async function replacePracticeProgress(entries) {
-  if (!entries.length) return;
-  await supabase(
-    'child_literacy_practice_progress?on_conflict=child_id,progress_date,content_source,literacy_character_id,target_type,item_order',
-    {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Prefer: 'resolution=merge-duplicates,return=minimal' },
-      body: JSON.stringify(entries.map((entry) => ({
-        child_id: entry.childId,
-        progress_date: chinaToday(),
-        content_source: entry.contentSource,
-        literacy_character_id: entry.literacyCharacterId,
-        target_type: entry.targetType,
-        item_order: entry.itemOrder,
-        correct_readings: entry.correctReadings
-      })))
-    }
-  );
+async function applyParentPass(childId, target, snapshot, date, undoId = null) {
+  return supabase('rpc/apply_literacy_parent_pass', postJson({
+    p_child_id: childId, p_content_source: target.contentSource,
+    p_literacy_character_id: target.character.id, p_progress_date: date,
+    p_snapshot: snapshot, p_undo_id: undoId
+  }));
 }
 
 async function recordPracticeProgress(childId, body) {
@@ -1447,6 +1564,7 @@ async function recordPracticeProgress(childId, body) {
       p_literacy_character_id: target.character.id,
       p_target_type: target.targetType,
       p_item_order: expectedOrder,
+      p_progress_date: body.progressDate || chinaToday(),
       p_correct_readings: body.correctReadings
     })
   });
@@ -1557,27 +1675,14 @@ function normalizeParentPassStarSnapshot(value, character, contentSource = 'task
 }
 
 async function recordParentPass(childId, body) {
+  const date = body.progressDate || chinaToday();
   if (!['task', 'recognized'].includes(body.contentSource)) {
     throw new HttpError(400, 'contentSource 必须是 task 或 recognized');
   }
   // 以主字加载方式校验 ID 归属；词句文本只以服务端主表为准。
   const target = await loadTarget(childId, body.literacyCharacterId, 'character', undefined, undefined, body.contentSource);
   const snapshot = normalizeParentPassStarSnapshot(body.starSnapshot, target.character, target.contentSource);
-  await supabase('literacy_parent_pass_records', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', Prefer: 'return=minimal' },
-    body: JSON.stringify({
-      family_id: target.character.family_id,
-      child_id: target.character.child_id,
-      literacy_character_id: target.character.id,
-      content_source: target.contentSource,
-      character: target.character.character,
-      star_snapshot: snapshot
-    })
-  });
-  // “通过”不是仅限当前 Pad 的视觉状态。服务端在审计成功后立即将全部可见项
-  // 写满，使同一绑定码的其它设备刷新后也能看到相同星级。
-  await replacePracticeProgress(parentPassProgressEntries(childId, target, snapshot, true));
+  await applyParentPass(childId, target, snapshot, date);
 }
 
 /** 将已校验的审计快照映射为当天进度表的精确行；true 表示补满，false 表示恢复 earned。 */
@@ -1639,6 +1744,7 @@ function isSameChinaDay(value) {
  * 在刷新时获得一次强制回退信号。
  */
 async function undoParentPass(childId, body) {
+  const date = chinaToday();
   const recordId = requireUuid(body.recordId, 'recordId');
   const rows = await supabase(
     `literacy_parent_pass_records?id=eq.${encodeURIComponent(recordId)}&child_id=eq.${encodeURIComponent(childId)}` +
@@ -1662,18 +1768,9 @@ async function undoParentPass(childId, body) {
     childId, record.literacy_character_id, 'character', undefined, undefined, record.content_source
   );
   const snapshot = normalizeParentPassStarSnapshot(record.star_snapshot, target.character, target.contentSource);
-  await replacePracticeProgress(parentPassProgressEntries(childId, target, snapshot, false));
-  const undoneAt = new Date().toISOString();
-  const updated = await supabase(
-    `literacy_parent_pass_records?id=eq.${encodeURIComponent(recordId)}&child_id=eq.${encodeURIComponent(childId)}&undone_at=is.null`,
-    {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
-      body: JSON.stringify({ undone_at: undoneAt })
-    }
-  );
-  if (!Array.isArray(updated) || updated.length !== 1) throw new HttpError(409, '通过记录状态已变化，请刷新后重试');
-  return { recordId, undoneAt };
+  const result = await applyParentPass(childId, target, snapshot, date, recordId);
+  if (result?.recordId !== recordId || !result.undoneAt) throw new HttpError(409, '通过记录状态已变化，请刷新后重试');
+  return result;
 }
 
 /** 返回今天已撤销记录的快照行。客户端会先精确回退，再合并数据库当前进度。 */
@@ -1688,7 +1785,7 @@ async function loadParentPassProgressResets(childId) {
     try {
       const target = await loadTarget(childId, record.literacy_character_id, 'character', undefined, undefined, record.content_source);
       const snapshot = normalizeParentPassStarSnapshot(record.star_snapshot, target.character, target.contentSource);
-      resets.push(...parentPassProgressEntries(childId, target, snapshot, false));
+      resets.push(...parentPassProgressEntries(childId, target, snapshot, false).map(entry => ({ ...entry, undoneAt: record.undone_at })));
     } catch (error) {
       // 已完成收录或已存库的历史任务不在当天首页中，跳过它不能阻塞其它项目同步。
       console.warn('跳过无法映射的撤销通过快照', { recordId: record.id, error: String(error.message || error) });
@@ -1724,7 +1821,7 @@ async function issueStsCredentials() {
   return data;
 }
 
-async function completeLiteracyCharacter(childId, literacyCharacterId, hasCharacterAudioPointRead) {
+async function completeLiteracyCharacter(childId, literacyCharacterId, hasCharacterAudioPointRead, progressDate) {
   if (typeof literacyCharacterId !== 'string' || !literacyCharacterId.trim()) {
     throw new HttpError(400, 'literacyCharacterId 必填');
   }
@@ -1741,6 +1838,7 @@ async function completeLiteracyCharacter(childId, literacyCharacterId, hasCharac
     body: JSON.stringify({
       p_child_id: childId,
       p_literacy_character_id: literacyCharacterId,
+      p_progress_date: progressDate || chinaToday(),
       p_has_character_audio_point_read: shouldRecognize
     })
   });
@@ -1807,6 +1905,7 @@ async function topRecognizedCharacterByCharacter(childId, character, recognizedA
 }
 
 async function handler(event) {
+  const start = Date.now();
   const body = requestBody(event);
   // 后台回填只访问内部 service_role 队列，不读取或修改任何单个孩子的业务数据。
   // 必须先匹配独立密钥；不要将此分支放到普通 JWT 鉴权之后，否则定时任务仍无法调用。
@@ -1816,7 +1915,16 @@ async function handler(event) {
     console.info('音素资产后台回填完成一批', generated);
     return response(200, { generated });
   }
-  const childId = await authenticatedChild(event);
+  const preview = body.action === 'preview_recognized_to_pending';
+  const moving = body.action === 'move_recognized_to_pending';
+  const childId = await authenticatedChild(event, preview ? start + 89000 : moving ? start + 20000 : Infinity);
+  if (preview || moving) {
+    try { return await recognizedToPending(childId, body, preview, start); }
+    catch (error) {
+      if (error instanceof HttpError) throw error;
+      throw new HttpError(500, '请求未成功返回，请刷新或重试', 'INTERNAL_ERROR');
+    }
+  }
   if (body.action === 'list_failed_reading_diagnostics') {
     return response(200, { records: await listFailedDiagnostics(childId, body) });
   }
@@ -1893,6 +2001,10 @@ async function handler(event) {
     ]);
     return response(200, { progress, resets });
   }
+  if (['record_literacy_practice_progress', 'complete_literacy_character', 'record_parent_pass'].includes(body.action) &&
+      body.progressDate !== undefined && body.progressDate !== chinaToday()) {
+    throw new HttpError(409, '今日分组已变化，请重新加载', 'DAILY_GROUP_CHANGED');
+  }
   if (body.action === 'record_literacy_practice_progress') {
     const correctReadings = await recordPracticeProgress(childId, body);
     return response(200, { status: 'recorded', correctReadings });
@@ -1957,7 +2069,7 @@ async function handler(event) {
     return response(200, { status: 'cleared', deletedCount });
   }
   if (body.action === 'complete_literacy_character') {
-    const completed = await completeLiteracyCharacter(childId, body.literacyCharacterId, body.hasCharacterAudioPointRead);
+    const completed = await completeLiteracyCharacter(childId, body.literacyCharacterId, body.hasCharacterAudioPointRead, body.progressDate);
     return response(201, { status: 'completed', completed });
   }
   if (body.action === 'archive_recognized_character') {
@@ -2003,7 +2115,9 @@ exports.main_handler = async (event) => {
   try { return await handler(event || {}); }
   catch (error) {
     console.error(error);
-    return response(error.statusCode || 500, { error: error.message || '服务暂时不可用' });
+    const payload = { error: error.message || '服务暂时不可用' };
+    if (error instanceof HttpError && businessCodes.has(error.businessCode)) payload.code = error.businessCode;
+    return response(error.statusCode || 500, payload);
   }
 };
 

@@ -4,9 +4,8 @@ import android.content.Context
 import com.lemonkids.shared.model.ChildLiteracyCharacter
 import com.lemonkids.shared.model.LiteracySettingsRules
 import dagger.hilt.android.qualifiers.ApplicationContext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.LocalDate
+import com.lemonkids.kidliteracy.feature.recognized.chinaTodayDate
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.serialization.Serializable
@@ -21,9 +20,9 @@ import kotlinx.serialization.json.Json
  * 这里仅保留任务本身及已成功转入字库的标记，以便回到首页或重启应用后仍能展示原任务。
  */
 @Singleton
-class DailyLiteracyTaskSnapshotStore @Inject constructor(
-    @ApplicationContext context: Context
-) {
+class DailyLiteracyTaskSnapshotStore internal constructor(context: Context, private val todayProvider: () -> LocalDate) {
+    @Inject constructor(@ApplicationContext context: Context) : this(context, ::chinaTodayDate)
+
     private val preferences = context.applicationContext.getSharedPreferences(
         PREFERENCES_NAME,
         Context.MODE_PRIVATE
@@ -38,7 +37,8 @@ class DailyLiteracyTaskSnapshotStore @Inject constructor(
      */
     fun getToday(childId: String, maxCharacters: Int? = null): DailyLiteracyTaskSnapshot? {
         if (childId.isBlank()) return null
-        return read(childId)?.takeIf { it.date == today() }?.limitCharacters(maxCharacters)
+        val snapshot = read(childId)?.takeIf { it.date == today() } ?: return null
+        return if (maxCharacters == null) snapshot else snapshot.limitCharacters(maxCharacters)
     }
 
     /**
@@ -52,7 +52,11 @@ class DailyLiteracyTaskSnapshotStore @Inject constructor(
         childId: String,
         characters: List<ChildLiteracyCharacter>
     ): DailyLiteracyTaskSnapshot? {
-        if (childId.isBlank() || characters.isEmpty()) return null
+        if (childId.isBlank()) return null
+        if (characters.isEmpty()) {
+            preferences.edit().remove(key(childId)).apply()
+            return null
+        }
         val displayedCharacters = characters.take(LiteracySettingsRules.MAX_GROUP_SIZE)
         val displayedIds = displayedCharacters.map { it.id }.toSet()
         // 本机完成标记只能覆盖当前 Pad；另一台 Pad 完成后，服务端返回的 learned_at
@@ -110,7 +114,7 @@ class DailyLiteracyTaskSnapshotStore @Inject constructor(
 
     private fun key(childId: String) = "v1:$childId"
 
-    private fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date())
+    internal fun today(): String = todayProvider().toString()
 
     private companion object {
         const val PREFERENCES_NAME = "lemonkids_daily_literacy_task_snapshot"

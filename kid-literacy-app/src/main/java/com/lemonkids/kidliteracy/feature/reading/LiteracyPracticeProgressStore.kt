@@ -2,9 +2,8 @@ package com.lemonkids.kidliteracy.feature.reading
 
 import android.content.Context
 import android.util.Base64
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import java.time.LocalDate
+import com.lemonkids.kidliteracy.feature.recognized.chinaTodayDate
 
 /**
  * 认字练习的本地进度。
@@ -13,8 +12,19 @@ import java.util.Locale
  * 每次启动应用都会清理昨天及更早的进度；未学习任务整体完成并写入已认识字表后，
  * 其当天的进度仍会由首页快照保持完成展示。
  */
-class LiteracyPracticeProgressStore(context: Context, private val childId: String) {
+class LiteracyPracticeProgressStore(
+    context: Context,
+    private val childId: String,
+    private val todayProvider: () -> LocalDate = ::chinaTodayDate
+) {
     private val preferences = context.applicationContext.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+
+    // 同一孩子在页面与首页各有一个 Store 实例，通过同一份偏好共享写入版本。
+    internal val version get() = preferences.getLong(entryPrefix() + "version", 0L)
+
+    private fun editProgress() = preferences.edit().putLong(entryPrefix() + "version", version + 1)
+
+    internal fun count(target: ReadingTarget) = preferences.getInt(entryPrefix() + encodeKey(target.practiceProgressKey()), 0)
 
     fun snapshot(): Map<String, Int> {
         clearExpiredEntries()
@@ -39,7 +49,8 @@ class LiteracyPracticeProgressStore(context: Context, private val childId: Strin
         val progressKey = target.practiceProgressKey()
         val nextCount = ((snapshot()[progressKey] ?: 0) + correctReadings.coerceAtLeast(0))
             .coerceAtMost(target.requiredCorrectReadings())
-        preferences.edit()
+        editProgress()
+            .putLong(entryPrefix() + "written:" + encodeKey(progressKey), System.currentTimeMillis())
             .putInt(entryPrefix() + encodeKey(progressKey), nextCount)
             // 上传失败时保留这一项。下次首页加载后会自动重试，不能让离线朗读丢失。
             .putInt(pendingEntryPrefix() + encodeKey(progressKey), nextCount)
@@ -51,13 +62,13 @@ class LiteracyPracticeProgressStore(context: Context, private val childId: Strin
     fun mergeRemoteProgress(remoteProgress: Map<String, Int>, targets: Collection<ReadingTarget>) {
         if (remoteProgress.isEmpty() || targets.isEmpty()) return
         clearExpiredEntries()
-        val local = snapshot()
         val editor = preferences.edit()
         targets.forEach { target ->
             val remoteCount = remoteProgress[target.practiceProgressSyncKey()] ?: return@forEach
             val progressKey = target.practiceProgressKey()
-            val merged = maxOf(local[progressKey] ?: 0, remoteCount.coerceAtMost(target.requiredCorrectReadings()))
-            if (merged > (local[progressKey] ?: 0)) {
+            val previous = preferences.getInt(entryPrefix() + encodeKey(progressKey), 0)
+            val merged = maxOf(previous, remoteCount.coerceAtMost(target.requiredCorrectReadings()))
+            if (merged > previous) {
                 // 云端已确认的数据不能重新标记为待上传。
                 editor.putInt(entryPrefix() + encodeKey(progressKey), merged)
             }
@@ -70,13 +81,23 @@ class LiteracyPracticeProgressStore(context: Context, private val childId: Strin
      * 此方法必须在 mergeRemoteProgress 前调用；后者会再次合并服务器上撤销之后
      * 真实朗读产生的新进度。撤销值不进入待上传队列，避免旧 Pad 又把满星写回去。
      */
-    fun applyRemoteProgressReset(resetProgress: Map<String, Int>, targets: Collection<ReadingTarget>) {
+    fun applyRemoteProgressReset(
+        resetProgress: Map<String, Int>, targets: Collection<ReadingTarget>, resetTimes: Map<String, Long> = emptyMap()
+    ) {
         if (resetProgress.isEmpty() || targets.isEmpty()) return
         clearExpiredEntries()
         val editor = preferences.edit()
         targets.forEach { target ->
             val resetCount = resetProgress[target.practiceProgressSyncKey()] ?: return@forEach
             val progressKey = target.practiceProgressKey()
+            val resetTime = resetTimes[target.practiceProgressSyncKey()]
+            if (resetTime != null) {
+                val applied = entryPrefix() + "reset:" + encodeKey(progressKey)
+                if (preferences.getLong(applied, 0L) >= resetTime) return@forEach
+                editor.putLong(applied, resetTime)
+                if (preferences.getLong(entryPrefix() + "written:" + encodeKey(progressKey), 0L) > resetTime &&
+                    preferences.contains(pendingEntryPrefix() + encodeKey(progressKey))) return@forEach
+            }
             editor.putInt(
                 entryPrefix() + encodeKey(progressKey),
                 resetCount.coerceIn(0, target.requiredCorrectReadings())
@@ -90,13 +111,23 @@ class LiteracyPracticeProgressStore(context: Context, private val childId: Strin
     fun restoreReadings(entries: List<Pair<ReadingTarget, Int>>) {
         if (entries.isEmpty()) return
         clearExpiredEntries()
-        val editor = preferences.edit()
+        val editor = editProgress()
         entries.forEach { (target, count) ->
             val progressKey = target.practiceProgressKey()
             editor.putInt(entryPrefix() + encodeKey(progressKey), count.coerceIn(0, target.requiredCorrectReadings()))
             editor.remove(pendingEntryPrefix() + encodeKey(progressKey))
         }
         editor.apply()
+    }
+
+    /** v2 持久键已含来源、任务、类型、顺序和原文，可独立于刷新后的组重建上传目标。 */
+    fun pendingTargets(): List<ReadingTarget> = pendingProgress().keys.mapNotNull { key ->
+        val parts = key.split(KEY_SEPARATOR, limit = 5)
+        if (parts.size != 5) return@mapNotNull null
+        val source = ReadingContentSource.entries.firstOrNull { it.wireValue == parts[0] } ?: return@mapNotNull null
+        ReadingTarget(parts[1], parts[2], parts[4], parts[3].toIntOrNull() ?: return@mapNotNull null,
+            sentenceText = parts[4].takeIf { parts[2] == "sentence" },
+            wordText = parts[4].takeIf { parts[2] == "word" }, contentSource = source)
     }
 
     /** 仅返回本设备尚未成功上传的当天进度。 */
@@ -118,11 +149,15 @@ class LiteracyPracticeProgressStore(context: Context, private val childId: Strin
         if (preferences.getBoolean(initialSyncQueuedKey(), false)) return
         val editor = preferences.edit()
         snapshot().forEach { (progressKey, count) ->
+            if (count <= 0) return@forEach
             val pendingKey = pendingEntryPrefix() + encodeKey(progressKey)
             if (!preferences.contains(pendingKey)) editor.putInt(pendingKey, count)
         }
         editor.putBoolean(initialSyncQueuedKey(), true).apply()
     }
+
+    internal fun isPending(key: String, count: Int) =
+        preferences.getInt(pendingEntryPrefix() + encodeKey(key), -1) == count
 
     /** 成功上传后清除不晚于本次确认值的待同步标记，避免竞态覆盖后续朗读。 */
     fun markProgressSynced(progressKey: String, confirmedCount: Int) {
@@ -138,7 +173,7 @@ class LiteracyPracticeProgressStore(context: Context, private val childId: Strin
      */
     fun markAllCorrectReadings(targets: List<ReadingTarget>) {
         clearExpiredEntries()
-        val editor = preferences.edit()
+        val editor = editProgress()
         targets.forEach { target ->
             editor.putInt(
                 entryPrefix() + encodeKey(target.practiceProgressKey()),
@@ -163,7 +198,7 @@ class LiteracyPracticeProgressStore(context: Context, private val childId: Strin
     }
 
     fun clearCharacter(literacyCharacterId: String) {
-        val editor = preferences.edit()
+        val editor = editProgress()
         editor.remove(characterPointReadKey(literacyCharacterId))
         snapshot().keys
             .filter { key -> key.split(KEY_SEPARATOR).getOrNull(1) == literacyCharacterId }
@@ -197,7 +232,7 @@ class LiteracyPracticeProgressStore(context: Context, private val childId: Strin
     private fun characterPointReadKey(literacyCharacterId: String) =
         entryPrefix() + CHARACTER_POINT_READ_PREFIX + encodeKey(literacyCharacterId)
 
-    private fun today(): String = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date())
+    internal fun today(): String = todayProvider().toString()
 
     private fun encodeKey(value: String): String =
         Base64.encodeToString(value.toByteArray(Charsets.UTF_8), Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)

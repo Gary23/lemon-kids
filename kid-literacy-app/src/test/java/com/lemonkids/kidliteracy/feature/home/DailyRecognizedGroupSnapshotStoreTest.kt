@@ -5,7 +5,9 @@ import android.content.Context
 import com.lemonkids.shared.model.RecognizedCharacter
 import java.time.LocalDate
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -51,15 +53,17 @@ class DailyRecognizedGroupSnapshotStoreTest {
     @Test
     fun persistsWithinSameChinaDayAndExpiresNextDay() {
         val store = DailyRecognizedGroupSnapshotStore(RuntimeEnvironment.getApplication()) { today }
-        store.replaceToday("child-1", sampleGroups())
+        store.replaceToday("child-1", sampleGroups(), preserveOrder = true)
 
         val loaded = store.getToday("child-1")
         assertEquals(2, loaded?.size)
         assertEquals(listOf("春", "夏"), loaded?.first()?.characters)
         // 旧快照中的 2 次要求在读取时应统一归一化为 1 次。
         assertEquals(listOf(1, 1), loaded?.map { it.recognizedCharacterRequiredReadings })
+        assertTrue(store.preservesOrder("child-1"))
 
         today = LocalDate.of(2026, 12, 7)
+        assertFalse(store.preservesOrder("child-1"))
         assertNull(store.getToday("child-1"))
     }
 
@@ -73,14 +77,71 @@ class DailyRecognizedGroupSnapshotStoreTest {
         assertEquals(2, afterFirstRemoval.size)
         assertEquals(listOf("夏"), afterFirstRemoval[0].characters)
         assertEquals(listOf("秋"), afterFirstRemoval[1].characters)
+        assertFalse(store.preservesOrder("child-1"))
 
-        store.removeCharacter("child-1", "r3")
+        store.removeCharacter("child-1", "r3") { false }
         val afterSecondRemoval = store.getToday("child-1")!!
         assertEquals(1, afterSecondRemoval.size)
         assertEquals(listOf("夏"), afterSecondRemoval[0].characters)
         assertEquals(1, afterSecondRemoval[0].groupNumber)
+        assertFalse(store.preservesOrder("child-1"))
 
         store.removeCharacter("child-1", "r2")
+        assertNull(store.getToday("child-1"))
+        assertFalse(store.preservesOrder("child-1"))
+    }
+
+    @Test
+    fun matchingRemovalLocksOnlyWhenAlreadyLockedOrCompleteBeforeTrimming() {
+        val store = DailyRecognizedGroupSnapshotStore(RuntimeEnvironment.getApplication()) { today }
+        for (wasLocked in listOf(false, true)) {
+            for (wasComplete in listOf(false, true)) {
+                store.replaceToday("child-1", sampleGroups(), preserveOrder = wasLocked)
+                val before = store.getToday("child-1")
+                store.removeCharacter("child-1", "r1") { groups ->
+                    assertEquals(before, groups)
+                    wasComplete
+                }
+                assertEquals(wasLocked || wasComplete, store.preservesOrder("child-1"))
+                assertEquals(listOf(listOf("夏"), listOf("秋")), store.getToday("child-1")?.map { it.characters })
+
+                store.removeCharacter("child-1", "r3") { false }
+                assertEquals(wasLocked || wasComplete, store.preservesOrder("child-1"))
+                assertEquals(listOf(1), store.getToday("child-1")?.map { it.groupNumber })
+
+                store.removeCharacter("child-1", "r2")
+                assertFalse(store.preservesOrder("child-1"))
+                assertNull(store.getToday("child-1"))
+            }
+        }
+    }
+
+    @Test
+    fun absentIdDoesNotCheckProgressOrRewriteSnapshot() {
+        val app = RuntimeEnvironment.getApplication()
+        val store = DailyRecognizedGroupSnapshotStore(app) { today }
+        val preferences = app.getSharedPreferences("lemonkids_daily_recognized_group_snapshot", Context.MODE_PRIVATE)
+        for (wasLocked in listOf(false, true)) {
+            store.replaceToday("child-1", sampleGroups(), preserveOrder = wasLocked)
+            val before = preferences.getString("v1:child-1", null)
+            store.removeCharacter("child-1", "absent") { error("未命中时不应判定完成态") }
+            assertEquals(before, preferences.getString("v1:child-1", null))
+            assertEquals(wasLocked, store.preservesOrder("child-1"))
+        }
+    }
+
+    @Test
+    fun trimmingAcrossMidnightKeepsOriginalSnapshotDate() {
+        val store = DailyRecognizedGroupSnapshotStore(RuntimeEnvironment.getApplication()) { today }
+        store.replaceToday("child-1", sampleGroups(), preserveOrder = true)
+
+        store.removeCharacter("child-1", "r1") {
+            today = today.plusDays(1)
+            true
+        }
+
+        assertEquals(LocalDate.of(2026, 12, 7), today)
+        assertFalse(store.preservesOrder("child-1"))
         assertNull(store.getToday("child-1"))
     }
 }

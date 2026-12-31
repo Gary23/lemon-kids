@@ -20,6 +20,7 @@ import com.lemonkids.shared.repository.LiteracySettingsRepository
 import com.lemonkids.shared.repository.RecognizedCharacterRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +35,7 @@ import javax.inject.Inject
 
 data class LiteracyHomeUiState(
     val isLoading: Boolean = true,
+    val groupConflict: Boolean = false,
     val groups: List<LiteracyCharacterGroup> = emptyList(),
     /** 每次成功刷新首页时递增，用于使仅内存的评测缓存准确失效。 */
     val dataVersion: Long = 0,
@@ -97,45 +99,86 @@ class LiteracyHomeViewModel @Inject constructor(
     /** 并发刷新竞态防御：新加载开始前取消旧请求，避免旧结果晚返回覆盖新刷新。 */
     private var loadJob: Job? = null
 
-    /**
-     * “已认识的字”存库物理删除后，从今日已认识快照移除对应单字，保持未存库字的锁定分组结构。
-     */
-    fun onRecognizedCharacterArchived(childId: String, recognizedCharacterId: String) {
-        dailyRecognizedGroupSnapshotStore.removeCharacter(childId, recognizedCharacterId)
+    private var owner = ""
+    private var day = ""
+    private var generation = 0L
+    private var removalDate = ""
+    private val removedByChild = mutableMapOf<String, MutableSet<String>>()
+
+    private fun updateRemovalDate(date: String) {
+        if (removalDate == date) return
+        removalDate = date
+        removedByChild.clear()
     }
 
-    /**
-     * 每次回到首页或点击刷新都重新查询云端；当天待认识字由服务端共享快照固定。
-     *
-     * 每日每组字数（家长端配置，1～99，默认 6，严格次日北京时间 00:00 生效）在
-     * 这里与主数据及当天共享朗读进度并发拉取：不做本地缓存、不加额外短超时，全部结果汇合后
-     * 先确定生效字数，再按如下门控处理首页分组：
-     * - 待认识 1 组：完全不受刷新重分组影响，保持当天服务端共享快照（及本地回退）。
-     * - 已认识 3 组：先针对今日已有已认识快照合并云端进度（识别另一台 Pad 已读完或家长撤销）；
-     *   若 3 个已认识分组中任意一组已有至少 1 个整字读完的字（主字达标且全部非空词达标），
-     *   锁定保持当天已有分组不变（仅同步音频元数据），不再按日期重新分组；
-     *   若 3 组均无任何读完的字（或今日尚无快照），则按最新收录日期与生效字数重新分组并落盘快照。
-     */
-    fun load(childId: String) {
-        if (childId.isBlank()) return
+    fun onRecognizedCharacterArchived(childId: String, recognizedCharacterId: String) {
+        if (childId.isBlank() || recognizedCharacterId.isBlank()) return
+        updateRemovalDate(dailyTaskSnapshotStore.today())
+        removedByChild.getOrPut(childId) { mutableSetOf() }.add(recognizedCharacterId)
+        dailyRecognizedGroupSnapshotStore.removeCharacter(childId, recognizedCharacterId) { groups ->
+            val progress = practiceProgressStoreFactory.forChild(childId).snapshot()
+            groups.hasAnyCompletedRecognizedCharacter(progress)
+        }
+        if (owner != childId) return
+        generation++
         loadJob?.cancel()
-        loadJob = viewModelScope.launch {
+        _uiState.update { state ->
+            state.copy(isLoading = false, groups = state.groups.mapNotNull { group ->
+                if (!group.isKnown) return@mapNotNull group
+                val remaining = group.recognizedCharacters.filterNot { it.id == recognizedCharacterId }
+                if (remaining.isEmpty()) null else group.copy(
+                    recognizedCharacters = remaining, characters = remaining.map { it.character }
+                )
+            })
+        }
+    }
+
+    fun load(childId: String) = startLoad(childId, manual = false)
+    fun refresh(childId: String) = startLoad(childId, manual = true)
+
+    private fun startLoad(childId: String, manual: Boolean) {
+        if (childId.isBlank()) return
+        val date = dailyTaskSnapshotStore.today()
+        val recognizedBefore = LocalDate.parse(date).atStartOfDay(CHINA_ZONE).toInstant().toString()
+        updateRemovalDate(date)
+        val removed = removedByChild[childId]?.toSet().orEmpty()
+        val version = ++generation
+        loadJob?.cancel()
+        if (owner != childId || day != date) {
+            owner = childId
+            day = date
+            _uiState.value = LiteracyHomeUiState(dataVersion = _uiState.value.dataVersion)
+        }
+        loadJob = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            fun canApplyResult(): Boolean {
+                if (version != generation || owner != childId) return false
+                if (date == dailyTaskSnapshotStore.today()) return true
+                startLoad(childId, manual = false)
+                return false
+            }
+
             _uiState.update { it.copy(isLoading = true) }
             try {
-                // 参数获取时机：与已认识字、全部任务、服务端当天快照、当天朗读进度并发启动。
-                // 待认识组由服务端 RPC 在同一事务内先读配置再选字，天然无竞态；
-                // 已认识 3 组与离线回退在下方 await() 汇合后才使用这里的结果。
+                val progressStore = practiceProgressStoreFactory.forChild(childId)
+                val progressVersion = progressStore.version
+                val progress = progressStore.snapshot().toMutableMap()
+                val localTodayTask = dailyTaskSnapshotStore.getToday(childId)
+                val localTasks = localTodayTask?.characters.orEmpty()
+                val pendingTargets = progressStore.pendingTargets().filter { it.contentSource == ReadingContentSource.TASK }
+                val protected = localTasks.filter { task ->
+                    task.id in localTodayTask?.completedCharacterIds.orEmpty() || task.learnedAt != null ||
+                        task.pendingPracticeTargets().any { (progress[it.practiceProgressKey()] ?: 0) > 0 }
+                }.map { it.id }.toSet() + pendingTargets.map { it.literacyCharacterId }
+                val force = manual && protected.isEmpty()
                 val settingsResult = async { loadSettingsSafely(childId) }
-                val recognizedResult = async { loadRecentRecognizedCharacters(childId) }
+                val recognizedResult = async { loadRecentRecognizedCharacters(childId, recognizedBefore) }
                 val literacyResult = async { characterRepository.getCharacters(childId) }
                 val remoteProgressResult = async { loadRemotePracticeProgressSafely() }
-                // 将旧版本已有的本地当天快照作为首次升级时的候选，避免升级当天换题；
-                // 服务端已有快照时它不会覆盖服务端结果。
-                val localTodayTask = dailyTaskSnapshotStore.getToday(childId)
                 val todayTaskResult = async {
                     characterRepository.getOrCreateTodayCharacters(
                         childId = childId,
-                        preferredCharacterIds = localTodayTask?.characters.orEmpty().map { it.id }
+                        preferredCharacterIds = if (force) emptyList() else localTasks.map { it.id },
+                        forceRebuildIfUnstarted = force
                     )
                 }
                 val settings = settingsResult.await()
@@ -144,6 +187,12 @@ class LiteracyHomeViewModel @Inject constructor(
                 val todayTasks = todayTaskResult.await()
                 val remoteProgress = remoteProgressResult.await().getOrNull()
 
+                if (!canApplyResult()) return@launch
+                if (progressVersion != progressStore.version ||
+                    localTodayTask != dailyTaskSnapshotStore.getToday(childId)) {
+                    startLoad(childId, manual = false)
+                    return@launch
+                }
                 // 严格先于分组生成：先从服务端结果解析当日生效字数（非法值兜底 6），
                 // 再把它传入已认识分组与离线回退，避免先按 6 渲染再二次重排。
                 val effectiveGroupSize = LiteracySettingsRules.sanitizeGroupSize(
@@ -161,88 +210,76 @@ class LiteracyHomeViewModel @Inject constructor(
                 }
 
                 if (recognized.isSuccess || literacy.isSuccess || todayTasks.isSuccess) {
-                    val todayTask = if (todayTasks.isSuccess) {
-                        todayTasks.getOrNull()
-                            .orEmpty()
-                            .takeIf { it.isNotEmpty() }
-                            ?.let { dailyTaskSnapshotStore.replaceToday(childId, it) }
-                    } else {
-                        // 数据库快照暂时不可达时，保持原有本机当天任务，避免离线时换题；
-                        // 无本机快照时按当日生效字数从候选字生成本地回退分组。
-                        dailyTaskSnapshotStore.getOrCreate(
-                            childId,
-                            literacy.getOrNull().orEmpty().filterNot { it.isFullyLearned() },
+                    val existingKnownSnapshot = dailyRecognizedGroupSnapshotStore.getToday(childId)
+                    val originalTargets = localTasks.flatMap { it.pendingPracticeTargets() } + pendingTargets +
+                        existingKnownSnapshot.orEmpty().flatMap { it.practiceTargetsForSync() }
+                    val remote = remoteProgress?.progress.orEmpty().associate { it.syncKey() to it.correctReadings }
+                    val resets = remoteProgress?.resets.orEmpty().associate { it.syncKey() to it.correctReadings }
+                    val times = remoteProgress?.resets.orEmpty().mapNotNull { item ->
+                        item.resetAtMillis?.let { item.syncKey() to it }
+                    }.toMap()
+                    fun merge(targets: List<ReadingTarget>) {
+                        if (remoteProgress == null) return
+                        progressStore.applyRemoteProgressReset(resets, targets, times)
+                        progressStore.mergeRemoteProgress(remote, targets)
+                        targets.forEach { target ->
+                            progress[target.practiceProgressKey()] = progressStore.count(target)
+                        }
+                    }
+                    merge(originalTargets)
+                    val serverIds = todayTasks.getOrNull().orEmpty().map { it.id }.toSet()
+                    val conflict = todayTasks.exceptionOrNull()?.message?.contains("DAILY_GROUP_CHANGED") == true ||
+                        (todayTasks.isSuccess && (localTasks.any { task ->
+                            task.id !in serverIds && (task.id in localTodayTask?.completedCharacterIds.orEmpty() ||
+                                task.learnedAt != null || task.pendingPracticeTargets().any { (progress[it.practiceProgressKey()] ?: 0) > 0 })
+                        } || progressStore.pendingTargets().any {
+                            it.contentSource == ReadingContentSource.TASK && it.literacyCharacterId !in serverIds
+                        }))
+                    val hasCompletedInSnapshot = dailyRecognizedGroupSnapshotStore.preservesOrder(childId) ||
+                        existingKnownSnapshot?.hasAnyCompletedRecognizedCharacter(progress) == true
+                    val recalculated = recognized.getOrNull()
+                        ?.takeUnless { existingKnownSnapshot != null && hasCompletedInSnapshot }
+                        ?.filterNot { it.id in removed }
+                        ?.toKnownGroups(effectiveGroupSize)
+                    val knownGroups = recalculated ?: existingKnownSnapshot.orEmpty()
+
+                    if (!canApplyResult()) return@launch
+                    val todayTask = when {
+                        conflict -> localTodayTask
+                        todayTasks.isSuccess -> dailyTaskSnapshotStore.replaceToday(childId, todayTasks.getOrThrow())
+                        else -> localTodayTask ?: dailyTaskSnapshotStore.getOrCreate(
+                            childId, literacy.getOrNull().orEmpty().filterNot { it.isFullyLearned() },
                             maxCharacters = effectiveGroupSize
                         )
                     }
-                    val pendingGroups = todayTask?.toLearningGroup().orEmpty()
-                    val progressStore = practiceProgressStoreFactory.forChild(childId)
-                    val existingKnownSnapshot = dailyRecognizedGroupSnapshotStore.getToday(childId)
-
-                    // 在决定是否重新分组前，先针对既有已认识分组合并云端最新进度（含撤销通过），
-                    // 确保跨 Pad 已读完状态能准确触发锁定或撤销解锁。
-                    if (existingKnownSnapshot != null && remoteProgress != null) {
-                        val existingTargets = existingKnownSnapshot.flatMap(LiteracyCharacterGroup::practiceTargetsForSync)
-                        progressStore.applyRemoteProgressReset(
-                            remoteProgress.resets.associate { it.syncKey() to it.correctReadings },
-                            existingTargets
-                        )
-                        progressStore.mergeRemoteProgress(
-                            remoteProgress.progress.associate { it.syncKey() to it.correctReadings },
-                            existingTargets
-                        )
-                    }
-                    val progressBeforeDecision = progressStore.snapshot()
-                    val hasCompletedInSnapshot =
-                        existingKnownSnapshot?.hasAnyCompletedRecognizedCharacter(progressBeforeDecision) == true
-
-                    val knownGroups = if (existingKnownSnapshot != null && hasCompletedInSnapshot) {
-                        // 任意已认识分组已有读完的字：锁定当天既有分组不变，不按日期重分组。
-                        existingKnownSnapshot
-                    } else if (recognized.isSuccess) {
-                        val recalculated = recognized.getOrNull().orEmpty().toKnownGroups(effectiveGroupSize)
-                        if (recalculated.isNotEmpty()) {
-                            dailyRecognizedGroupSnapshotStore.replaceToday(childId, recalculated)
-                        } else {
-                            dailyRecognizedGroupSnapshotStore.clearToday(childId)
-                        }
-                        recalculated
-                    } else {
-                        existingKnownSnapshot.orEmpty()
-                    }
-
                     // 新字优先：孩子进入首页后先看到当天待认识的字，再看到复习字。
-                    val finalGroups = pendingGroups + knownGroups
-                    if (remoteProgress != null && finalGroups.isNotEmpty()) {
-                        val finalTargets = finalGroups.flatMap(LiteracyCharacterGroup::practiceTargetsForSync)
-                        progressStore.applyRemoteProgressReset(
-                            remoteProgress.resets.associate { it.syncKey() to it.correctReadings },
-                            finalTargets
-                        )
-                        progressStore.mergeRemoteProgress(
-                            remoteProgress.progress.associate { it.syncKey() to it.correctReadings },
-                            finalTargets
-                        )
+                    val finalGroups = todayTask?.toLearningGroup().orEmpty() + knownGroups
+                    val mergedKeys = originalTargets.map { it.practiceProgressKey() }.toSet()
+                    merge(finalGroups.flatMap { it.practiceTargetsForSync() }.filterNot { it.practiceProgressKey() in mergedKeys })
+                    if (!canApplyResult()) return@launch
+                    if (recalculated != null) {
+                        dailyRecognizedGroupSnapshotStore.replaceForDate(childId, date, recalculated)
                     }
-
+                    if (!canApplyResult()) return@launch
                     _uiState.value = LiteracyHomeUiState(
                         isLoading = false,
+                        groupConflict = conflict,
                         dataVersion = _uiState.value.dataVersion + 1,
                         groups = finalGroups,
                         remotePracticeProgressSynced = remoteProgress != null
                     )
                 } else {
                     // 主数据源都不可用时，保留已展示的数据，避免请求失败清空首页。
-                    _uiState.update { it.copy(isLoading = false) }
+                    if (!canApplyResult()) return@launch
                 }
             } catch (cancelled: CancellationException) {
                 // 被更新的刷新取消时不复位 isLoading，由新请求继续接管加载状态。
                 throw cancelled
             } finally {
-                // 正常结束或任何非取消异常都必须结束加载动画，刷新按钮不会永久转圈。
-                _uiState.update { it.copy(isLoading = false) }
+                if (generation == version) _uiState.update { it.copy(isLoading = false) }
             }
         }
+        loadJob?.start()
     }
 
     private suspend fun loadRemotePracticeProgressSafely(): Result<PracticeProgressSyncResult> = try {
@@ -276,7 +313,10 @@ class LiteracyHomeViewModel @Inject constructor(
      * 保留，分页读取到第七个日期出现（或没有更多数据）才能确定前六个日期的字已
      * 全部拿到。这里的 6 是“日期个数”，与每组字数无关，不随家长端配置变化。
      */
-    private suspend fun loadRecentRecognizedCharacters(childId: String): Result<List<RecognizedCharacter>> {
+    private suspend fun loadRecentRecognizedCharacters(
+        childId: String,
+        recognizedBefore: String
+    ): Result<List<RecognizedCharacter>> {
         val characters = mutableListOf<RecognizedCharacter>()
         var offset = 0L
 
@@ -285,7 +325,7 @@ class LiteracyHomeViewModel @Inject constructor(
                 childId = childId,
                 offset = offset,
                 limit = RECOGNIZED_CHARACTER_PAGE_SIZE,
-                recognizedBefore = todayStartInChina().toString()
+                recognizedBefore = recognizedBefore
             )
             val page = pageResult.getOrElse { return Result.failure(it) }
             characters += page
@@ -300,8 +340,6 @@ class LiteracyHomeViewModel @Inject constructor(
 }
 
 private fun ChildLiteracyCharacter.isFullyLearned(): Boolean = learnedAt != null
-
-private fun todayStartInChina() = LocalDate.now(CHINA_ZONE).atStartOfDay(CHINA_ZONE).toInstant()
 
 private val CHINA_ZONE: ZoneId = ZoneId.of("Asia/Shanghai")
 private const val DAILY_SNAPSHOT_LOG_TAG = "LiteracyDailySnapshot"

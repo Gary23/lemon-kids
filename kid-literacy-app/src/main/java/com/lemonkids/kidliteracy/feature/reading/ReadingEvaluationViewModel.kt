@@ -120,7 +120,8 @@ data class SyncedPracticeProgress(
     val literacyCharacterId: String,
     val targetType: String,
     val itemOrder: Int,
-    val correctReadings: Int
+    val correctReadings: Int,
+    val resetAtMillis: Long? = null
 ) {
     fun syncKey(): String = listOf(
         contentSource.wireValue,
@@ -521,7 +522,7 @@ class ReadingEvaluationViewModel @Inject constructor(
     ): Result<Unit> = runCatching {
         val serializedSnapshot = json.encodeToString(ParentPassStarSnapshot.serializer(), starSnapshot)
         request(
-            """{"action":"record_parent_pass","literacyCharacterId":"${literacyCharacterId.jsonEscape()}","contentSource":"${contentSource.wireValue}","starSnapshot":$serializedSnapshot}"""
+            """{"action":"record_parent_pass","progressDate":"${chinaToday()}","literacyCharacterId":"${literacyCharacterId.jsonEscape()}","contentSource":"${contentSource.wireValue}","starSnapshot":$serializedSnapshot}"""
         )
         Unit
     }
@@ -553,7 +554,7 @@ class ReadingEvaluationViewModel @Inject constructor(
         hasCharacterAudioPointRead: Boolean
     ): Result<Unit> = runCatching {
         request(
-            """{"action":"complete_literacy_character","literacyCharacterId":"${literacyCharacterId.jsonEscape()}","hasCharacterAudioPointRead":$hasCharacterAudioPointRead}"""
+            """{"action":"complete_literacy_character","progressDate":"${chinaToday()}","literacyCharacterId":"${literacyCharacterId.jsonEscape()}","hasCharacterAudioPointRead":$hasCharacterAudioPointRead}"""
         )
         Unit
     }

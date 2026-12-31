@@ -32,6 +32,7 @@
 | `20261218_redemption_image_snapshot.sql`（含 `_verify`） | `reward_redemptions.image_path_snapshot` 与 `can_delete_reward_image` | 已部署并验收 |
 | `20261221_pomodoro_alert_music.sql`（含 `_verify`） | 放行 `task` 设备读音乐、`child_pomodoro_settings` 与读写 RPC | 已部署并双端验收 |
 | `20261224_task_sort_order.sql`（含 `_verify`） | `tasks.sort_order`、`tasks_guard_sort_order` 触发器、`reorder_tasks` RPC | 已部署并双端验收 |
+| `20261230_recognized_to_pending.sql`（含 `_verify`、`_concurrency`） | 认字严格单字转待认识与队首排序、精准音素领取与 `claim_token` 令牌回写、`get_or_create_today_literacy_tasks` 三参签名及方案 A 重建、`apply_literacy_parent_pass` 与统一锁序 | 已在隔离测试库核验；目标库按发布顺序执行（先停写与排空调度） |
 
 ## 2. AI 安全规则与待办运维
 

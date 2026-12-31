@@ -14,7 +14,8 @@ import kotlinx.serialization.Serializable
 @Serializable
 private data class TodayLiteracyTasksParameters(
     @SerialName("p_child_id") val childId: String,
-    @SerialName("p_preferred_literacy_character_ids") val preferredCharacterIds: List<String>
+    @SerialName("p_preferred_literacy_character_ids") val preferredCharacterIds: List<String>,
+    @SerialName("p_force_rebuild_if_unstarted") val forceRebuildIfUnstarted: Boolean
 )
 
 @Singleton
@@ -34,13 +35,15 @@ class SupabaseChildLiteracyCharacterRepository @Inject constructor(
 
     override suspend fun getOrCreateTodayCharacters(
         childId: String,
-        preferredCharacterIds: List<String>
+        preferredCharacterIds: List<String>,
+        forceRebuildIfUnstarted: Boolean
     ): Result<List<ChildLiteracyCharacter>> = runCatching {
         postgrest.rpc(
             function = "get_or_create_today_literacy_tasks",
             parameters = TodayLiteracyTasksParameters(
                 childId = childId,
-                preferredCharacterIds = preferredCharacterIds
+                preferredCharacterIds = preferredCharacterIds,
+                forceRebuildIfUnstarted = forceRebuildIfUnstarted
             )
         ).decodeList<ChildLiteracyCharacter>()
     }

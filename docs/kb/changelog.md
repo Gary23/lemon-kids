@@ -8,6 +8,7 @@
 
 | 日期 / 需求目录 | 应用 / 模块 | 核心变动摘要 | 关联 SQL / 云函数 |
 | --- | --- | --- | --- |
+| `2026-12-30`（缺陷回环 `12-31`） [12302302-kid-literacy-app-known-to-pending](../12302302-kid-literacy-app-known-to-pending/需求.md) | `kid-literacy-app` / `shared` / `evaluate-reading` / `generate-literacy-phonetics` | 已认识字支持「待认识」转入：卡片 2×2 扁平按钮与暖橙 `#FF8A2B` 入口、独立 `MoveRecognizedToPendingDialog`（仅回填当前 `recognized_characters` 词句、按需 DeepSeek 全量覆盖）、原子转入并排待认识队首、首页待认识快照方案 A 手动零进度刷新、本机已认识快照零完成不误锁 `preserveOrder` | `20261230_recognized_to_pending.sql`（`_verify.sql`、`_concurrency.sql`）；`evaluate-reading-web-20261231-recognized-to-pending.zip`、`generate-literacy-phonetics-20261231-recognized-to-pending.zip` |
 | `2026-12-25` [12250922-parent-app-calendar-task-sort](../12250922-parent-app-calendar-task-sort/需求.md) | `parent-app` | 日历视图选中日接入「排序」按钮与同孩子当日拖动排序（仅今天及未来且至少一孩 ≥ 2 条任务可用） | 复用 `20261224_task_sort_order.sql` |
 | `2026-12-24` [12242123-parent-app-task-flat-sort](../12242123-parent-app-task-flat-sort/需求.md) | `parent-app` / `shared` | 首页与日历取消分类折叠改为按孩子平铺（分类作胶囊标签），首页新增拖动排序并经 `reorder_tasks` 持久化 | `20261224_task_sort_order.sql` |
 | `2026-12-24` [12242123-kid-task-app-task-sort](../12242123-kid-task-app-task-sort/需求.md) | `kid-task-app` | 首页/日历/未来计划同日任务按 `sortOrder` 升序同步家长端排序，移除任务端本地拖动排序与存储 | 复用 `20261224_task_sort_order.sql` |

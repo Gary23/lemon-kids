@@ -188,9 +188,15 @@ internal fun GardenMetricStrip(text: String, tint: Color = Color.White) {
 @Composable
 internal fun GardenDialogFrame(title: String, subtitle: String, onDismiss: () -> Unit,
     closeEnabled: Boolean = true, tint: Color = Color.White, maxDialogWidth: Dp = 1100.dp,
-    maxDialogHeight: Dp? = null, content: LazyListScope.() -> Unit) {
+    maxDialogHeight: Dp? = null, dismissOnBackdrop: Boolean = false, content: LazyListScope.() -> Unit) {
     Dialog(onDismissRequest = { if (closeEnabled) onDismiss() }, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(24.dp), contentAlignment = Alignment.Center) {
+            if (dismissOnBackdrop && closeEnabled) {
+                Box(Modifier.matchParentSize().clickable(
+                    interactionSource = androidx.compose.runtime.remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null, onClick = onDismiss
+                ).clearAndSetSemantics { })
+            }
             val scale = LocalGardenLayoutScale.current
             Surface(Modifier.widthIn(max = maxDialogWidth * scale).fillMaxWidth(.96f)
                 .heightIn(max = minOf(maxHeight * .94f, maxDialogHeight?.times(scale) ?: maxHeight)),

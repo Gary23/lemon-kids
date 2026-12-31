@@ -51,7 +51,10 @@ class CloudLiteracyPracticeProgressRemoteDataSource @Inject constructor(
                     literacyCharacterId = value.requiredString("literacyCharacterId"),
                     targetType = value.requiredString("targetType"),
                     itemOrder = value.requiredString("itemOrder").toInt(),
-                    correctReadings = value.requiredString("correctReadings").toInt()
+                    correctReadings = value.requiredString("correctReadings").toInt(),
+                    resetAtMillis = value["undoneAt"]?.jsonPrimitive?.content?.let {
+                        java.time.OffsetDateTime.parse(it).toInstant().toEpochMilli()
+                    }
                 )
             }
         PracticeProgressSyncResult(
@@ -62,7 +65,7 @@ class CloudLiteracyPracticeProgressRemoteDataSource @Inject constructor(
 
     override suspend fun syncPracticeProgress(target: ReadingTarget, correctReadings: Int): Result<Int> = runCatching {
         val response = request(
-            """{"action":"record_literacy_practice_progress","literacyCharacterId":"${target.literacyCharacterId.escapeJson()}","targetType":"${target.targetType.escapeJson()}","contentSource":"${target.contentSource.wireValue}","itemOrder":${target.itemOrder},"correctReadings":$correctReadings${target.sentenceText?.let { ",\"sentenceText\":\"${it.escapeJson()}\"" }.orEmpty()}${target.wordText?.let { ",\"wordText\":\"${it.escapeJson()}\"" }.orEmpty()}}"""
+            """{"action":"record_literacy_practice_progress","progressDate":"${com.lemonkids.kidliteracy.feature.recognized.chinaTodayDate()}","literacyCharacterId":"${target.literacyCharacterId.escapeJson()}","targetType":"${target.targetType.escapeJson()}","contentSource":"${target.contentSource.wireValue}","itemOrder":${target.itemOrder},"correctReadings":$correctReadings${target.sentenceText?.let { ",\"sentenceText\":\"${it.escapeJson()}\"" }.orEmpty()}${target.wordText?.let { ",\"wordText\":\"${it.escapeJson()}\"" }.orEmpty()}}"""
         )
         response.requiredString("correctReadings").toInt()
     }
