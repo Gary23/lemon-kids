@@ -27,4 +27,4 @@
 
 1. 修改跨端数据、认证、Repository 或 RPC 前，先读 [shared](docs/kb/modules/shared.md) 与 [data-and-sql.md](docs/kb/data-and-sql.md)；禁止在应用模块复制模型或网络逻辑。
 2. Android 构建固定从根目录运行：`GRADLE_USER_HOME="$PWD/.gradle-system" ./gradlew :<module>:assembleDebug`（避免写入 `~/.gradle` 触发沙箱审批）。
-3. 所有改动先分流「开发流程」或「简单改动」，开发流程、停顿规则和交付后知识库同步遵循 [需求开发流程](docs/README.md)，子 Agent 模型路由遵循 [模型路由与调度规范](docs/model-routing.md)。
+3. 所有改动前先询问分流「开发流程」或「简单改动」并附带推荐；5 步开发流程、关键节点停顿和交付后知识库同步遵循 [需求开发流程](docs/README.md)，子 Agent 模型路由与转述规范遵循 [模型路由与调度规范](docs/model-routing.md)。
